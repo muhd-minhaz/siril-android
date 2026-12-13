@@ -1116,3 +1116,20 @@ Verified GUIs after the fixes: VeraLux_Starting_Point, Statistical_Stretch,
 NarrowbandNormalization, AutoStretch_Preview, CosmicClarity_Denoise.
 Remaining failures in that batch are dependency-level only (astropy, cv2,
 matplotlib, scipy/numba) and hit the fail-fast message added in `sirilpy`.
+
+## 2026-12-13 - GitHub publication
+
+The project is now public at https://github.com/muhd-minhaz/siril-android
+(GPLv3). The repository is source-only: `deps/` (about 2 GB), the generated
+`jniLibs/`, build outputs and APKs are ignored. `README.md` documents how to
+restore the native dependency tree (default `E:/sirildeps`, override with
+`SIRIL_DEPS_ROOT`) and `collect_libs.py` was made portable.
+
+- Release `v0.1.0-alpha` carries the debug APK for arm64 phones.
+- `.github/workflows/shim-tests.yml` runs `tools/test_shim.py` and a Python
+  byte-compile pass; it passes in CI.
+- `AGENTS.md` is the shared guide for human and AI contributors (build,
+  testing, device workflow, golden rules).
+- `main` is protected: pull request required, the `pyqt6-shim` check must
+  pass, force pushes and branch deletion are blocked. The owner keeps admin
+  bypass; collaborators get Write access.
