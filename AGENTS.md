@@ -1,0 +1,83 @@
+# AGENTS.md — working on this repository
+
+This file is for humans and AI agents contributing to the port. Read it before
+changing code.
+
+## What this is
+
+A native Android port of Siril 1.4.5. Siril's C engine is compiled for
+`arm64-v8a` and runs headlessly; Kotlin/Jetpack Compose provides the UI and
+talks to the engine over JNI. Python scripting runs on a bundled CPython 3.14
+with `sirilpy` and a pure-Python PyQt6 compatibility shim.
+
+## Golden rules
+
+- **GPLv3.** By contributing you agree to license your work under GPLv3.
+- **Do not commit generated or vendored binaries.** `deps/` (≈2 GB),
+  `android/app/src/main/jniLibs/` and `android/app/build/` are ignored.
+  The dependency tree is distributed as a release asset; see README.md.
+- **No absolute paths in tracked files.** Resolve the dependency root from
+  `SIRIL_DEPS_ROOT` (CMake and `collect_libs.py` already do).
+- **Fix the environment, not individual scripts.** When a third-party script
+  fails, prefer a general fix in `assets/pyqt6-shim/` or `assets/python-sirilpy/`
+  over patching that script.
+- The only supported ABI is `arm64-v8a`. Do not add `x86_64` conditionals
+  without building its dependency set first.
+
+## Layout
+
+| Path | Purpose |
+|---|---|
+| `android/app/src/main/java/org/siril/android/` | Kotlin UI, controller, JNI wrapper |
+| `android/app/src/main/cpp/` | JNI bridge, headless GUI stubs, CMake build |
+| `android/app/src/main/assets/pyqt6-shim/PyQt6/` | Qt compatibility layer (`_shim.py`, `_compat.py`) |
+| `android/app/src/main/assets/python-sirilpy/` | Bundled `sirilpy` client |
+| `siril/` | Patched Siril source (engine only; GUI sources stubbed) |
+| `tools/` | Shim tests, script sweep, SONAME patching |
+
+## Build
+
+Prerequisites: JDK 17, Android SDK 35, NDK `27.2.12479018`, CMake 3.22.1, and
+the dependency prefix (default `E:/sirildeps`, override with
+`SIRIL_DEPS_ROOT`).
+
+```powershell
+python collect_libs.py          # copy required .so files into jniLibs
+cd android
+gradlew.bat assembleDebug       # or ./gradlew on Linux/macOS
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+Do not edit `android/app/src/main/jniLibs/` or `deps/` by hand; regenerate them.
+
+## Tests
+
+- `python tools/test_shim.py` — offline import/API check for the PyQt6 shim.
+  Run it after any shim change; CI runs it too.
+- `python tools/script_compat_sweep.py` — device sweep over a script
+  repository (see SCRIPT_COMPAT.md). Requires a connected device.
+- Kotlin/C++: no unit-test harness yet; verify by installing on a device and
+  checking `adb logcat -s SirilNative:* QtGui:*`.
+
+When a script fails because a package is missing, record the package. If it
+has no Android/ARM64 build, it belongs in the fail-fast list in
+`python-sirilpy/utility.py` rather than in per-script workarounds.
+
+## Device testing
+
+- Use a real arm64 phone (the reference device is a Xiaomi on Android 14).
+- Widget tree dumps come from `uiautomator dump`; tap coordinates from there,
+  not from screenshots.
+- After editing the shim in the APK assets, either rebuild the APK or push
+  `_shim.py`/`_compat.py` into the app's `files/python/lib/python3.14/site-packages/PyQt6/`
+  and delete `PyQt6/__pycache__`.
+- Bump the Python extraction marker in `MainActivity.kt` (`.python_vNN`) when
+  packaged Python assets change in a way that must overwrite existing files.
+
+## Workflow
+
+- Keep `main` buildable. Use a branch and a PR for anything non-trivial.
+- Add a dated section to `STATUS.md` for larger changes, including what was
+  verified and on which device.
+- Group commits by concern; avoid mixing UI, engine and shim changes.
+- Never force-push shared branches.
