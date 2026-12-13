@@ -126,7 +126,7 @@ class MainActivity : ComponentActivity() {
         // Python assets are unpacked once. Extension symlinks, however, must
         // be rebuilt whenever an app update changes nativeLibraryDir, or the
         // interpreter sees dangling links and cannot import _posixsubprocess.
-        val pyMarker = File(filesDir, ".python_v32")
+        val pyMarker = File(filesDir, ".python_v33")
         if (!pyMarker.exists()) {
             val root = File(filesDir, "python")
             root.deleteRecursively()

@@ -9,7 +9,7 @@ from ._shim import (
     QWidget, QLayout, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel,
     QPushButton, QCheckBox, QLineEdit, QTextEdit, QComboBox, QSpinBox,
     QDoubleSpinBox, QSlider, QProgressBar, QGroupBox, QObject, QFont,
-    QColor, QImage, QPixmap, QDialog, Qt, _Enum, _NoOp, pyqtSignal, _send,
+    QColor, QImage, QPixmap, QIcon, QDialog, Qt, _Enum, _NoOp, pyqtSignal, _send,
     _ids, _widgets, _drain_events, _server_port, QListWidget, QGraphicsItem,
     QEvent, QCloseEvent, QTabWidget, QApplication, QMainWindow,
 )
@@ -80,8 +80,13 @@ class QRect:
     def contains(self, *a): return True
     def center(self): return QPoint(self._x + self._w // 2, self._y + self._h // 2)
     def adjusted(self, *a): return QRect(self._x, self._y, self._w, self._h)
+    def translated(self, *a): return QRect(self._x, self._y, self._w, self._h)
+    def united(self, other): return QRect(self._x, self._y, self._w, self._h)
+    def intersected(self, other): return QRect(self._x, self._y, self._w, self._h)
+    def moveTo(self, *a): pass
     def size(self): return QSize(self._w, self._h)
     def isEmpty(self): return self._w <= 0 or self._h <= 0
+    def isValid(self): return self._w > 0 and self._h > 0
 
 
 class QRectF(QRect):
@@ -175,8 +180,24 @@ class QMimeTypes:
 # Qt namespace sub-enums that scripts reach through QStyle / QHeaderView etc.
 # ---------------------------------------------------------------------------
 class QStyle(_Enum):
-    def standardIcon(self, *a): return None
-    def standardPixmap(self, *a): return None
+    # Scripts subclass spin boxes / sliders and paint themselves, which means
+    # calling into QStyle. None of it is rendered on Android (paintEvent is not
+    # replayed), but the calls must return usable values instead of crashing.
+    def standardIcon(self, *a): return QIcon()
+    def standardPixmap(self, *a): return QPixmap()
+    def subControlRect(self, *a): return QRect(0, 0, 0, 0)
+    def subElementRect(self, *a): return QRect(0, 0, 0, 0)
+    def drawPrimitive(self, *a): pass
+    def drawControl(self, *a): pass
+    def drawComplexControl(self, *a): pass
+    def pixelMetric(self, *a): return 16
+    def styleHint(self, *a): return 0
+    def polish(self, *a): pass
+    def unpolish(self, *a): pass
+    def sizeFromContents(self, *a): return QSize(16, 16)
+    def itemTextRect(self, *a): return QRect(0, 0, 0, 0)
+    def itemPixmapRect(self, *a): return QRect(0, 0, 0, 0)
+    def generatedIconPixmap(self, *a): return QPixmap()
 
 
 class QStyleFactory:
@@ -342,6 +363,16 @@ class QFontMetricsF(QFontMetrics):
 # layouts
 # ---------------------------------------------------------------------------
 class QFormLayout(QVBoxLayout):
+    def _attach(self, item):
+        if isinstance(item, QWidget):
+            if item._parent is None:
+                item._parent = self._parent
+        elif isinstance(item, QLayout):
+            if item._parent is None:
+                item._parent = self._parent
+            item._adopt()
+        return item
+
     def addRow(self, *args):
         row = QHBoxLayout()
         row._parent = self._parent
@@ -349,23 +380,14 @@ class QFormLayout(QVBoxLayout):
             label, field = args
             if isinstance(label, str):
                 label = QLabel(label)
-            if isinstance(label, QWidget):
-                label._parent = self._parent
-                row._items.append(label)
-            elif isinstance(label, QLayout):
-                row._items.append(label)
-            if isinstance(field, QWidget):
-                field._parent = self._parent
-                row._items.append(field)
-            elif isinstance(field, QLayout):
-                row._items.append(field)
+            if isinstance(label, (QWidget, QLayout)):
+                row._items.append(self._attach(label))
+            if isinstance(field, (QWidget, QLayout)):
+                row._items.append(self._attach(field))
         elif len(args) == 1:
             field = args[0]
-            if isinstance(field, QWidget):
-                field._parent = self._parent
-                row._items.append(field)
-            elif isinstance(field, QLayout):
-                row._items.append(field)
+            if isinstance(field, (QWidget, QLayout)):
+                row._items.append(self._attach(field))
         self._items.append(row)
     def setLabelAlignment(self, a): pass
     def setFieldGrowthPolicy(self, p): pass
@@ -812,7 +834,20 @@ class QListWidgetItem:
 class QAbstractItemModel(QObject):
     dataChanged = pyqtSignal(object, object)
     layoutChanged = pyqtSignal()
+    rowsInserted = pyqtSignal(int, int)
+    rowsRemoved = pyqtSignal(int, int)
+    columnsInserted = pyqtSignal(int, int)
+    columnsRemoved = pyqtSignal(int, int)
+    modelReset = pyqtSignal()
+    modelAboutToBeReset = pyqtSignal()
+    layoutAboutToBeChanged = pyqtSignal()
 
+    def beginResetModel(self): pass
+    def endResetModel(self): self.modelReset.emit()
+    def beginInsertRows(self, *a): pass
+    def endInsertRows(self): self.rowsInserted.emit(0, 0)
+    def beginRemoveRows(self, *a): pass
+    def endRemoveRows(self): self.rowsRemoved.emit(0, 0)
     def rowCount(self, parent=None): return 0
     def columnCount(self, parent=None): return 0
     def headerData(self, *a): return None
@@ -1024,17 +1059,50 @@ class QTabBar(QWidget):
 class QScrollBar(QWidget):
     _widget_type = "slider"
     valueChanged = pyqtSignal(int)
+    rangeChanged = pyqtSignal(int, int)
+    sliderMoved = pyqtSignal(int)
+    sliderPressed = pyqtSignal()
+    sliderReleased = pyqtSignal()
+    actionTriggered = pyqtSignal(int)
 
     def __init__(self, *a, **k):
-        super().__init__()
+        parent = k.get("parent")
+        if parent is None and a and isinstance(a[-1], QWidget):
+            parent = a[-1]
+        super().__init__(parent)
         self._set("min", 0, send=False)
         self._set("max", 100, send=False)
         self._set("value", 0, send=False)
-    def setRange(self, a, b): self._set("min", a); self._set("max", b)
-    def setValue(self, v): self._set("value", v)
+        self._vis = False
+    def setRange(self, a, b):
+        self._set("min", int(a))
+        self._set("max", int(b))
+        self.rangeChanged.emit(int(a), int(b))
+    def minimum(self): return self._props.get("min", 0)
+    def maximum(self): return self._props.get("max", 100)
+    def setMinimum(self, n): self.setRange(n, self.maximum())
+    def setMaximum(self, n): self.setRange(self.minimum(), n)
+    def setValue(self, v):
+        v = int(v)
+        self._set("value", v)
+        self.valueChanged.emit(v)
     def value(self): return self._props.get("value", 0)
-    def setPageStep(self, n): pass
-    def setSingleStep(self, n): pass
+    def setSliderPosition(self, v):
+        self.setValue(v)
+        self.sliderMoved.emit(int(v))
+    def sliderPosition(self): return self.value()
+    def setPageStep(self, n): self._page = n
+    def setSingleStep(self, n): self._single = n
+    def pageStep(self): return getattr(self, "_page", 10)
+    def singleStep(self): return getattr(self, "_single", 1)
+    def setVisible(self, v):
+        self._vis = bool(v)
+    def isVisible(self): return self._vis
+    def show(self): self._vis = True
+    def hide(self): self._vis = False
+    def triggerAction(self, a): pass
+    def sizeHint(self): return QSize(12, 100)
+    def setOrientation(self, o): self._orientation = o
 
 
 class QVariantAnimation(QObject):

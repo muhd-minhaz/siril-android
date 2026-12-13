@@ -211,6 +211,136 @@ class _NoOp:
     def __bool__(self): return False
 
 
+_style_singleton = None
+_screen_singleton = None
+
+
+class _Screen:
+    """Primary display stand-in used for centring windows.
+
+    The renderer draws in dp, so a nominal 1080x2400 desktop is enough; scripts
+    only use it to compute a centre point, not to lay out content.
+    """
+    def __init__(self, w=1080, h=2400):
+        self._w, self._h = w, h
+
+    def geometry(self): return QRect(0, 0, self._w, self._h)
+    def availableGeometry(self): return QRect(0, 0, self._w, self._h)
+    def size(self): return QSize(self._w, self._h)
+    def availableSize(self): return QSize(self._w, self._h)
+    def virtualGeometry(self): return self.geometry()
+    def logicalDotsPerInch(self): return 96.0
+    def physicalDotsPerInch(self): return 96.0
+    def devicePixelRatio(self): return 1.0
+    def refreshRate(self): return 60.0
+    def name(self): return 'android'
+    def grabWindow(self, *a): return QPixmap()
+
+
+def _primary_screen():
+    global _screen_singleton
+    if _screen_singleton is None:
+        try:
+            _screen_singleton = _Screen()
+        except Exception:
+            _screen_singleton = _NoOp()
+    return _screen_singleton
+
+
+class _ModelIndex:
+    """Minimal QModelIndex so item-view model callbacks keep working."""
+    def __init__(self, row=0, col=0, valid=True, model=None):
+        self._row, self._col = int(row), int(col)
+        self._valid = bool(valid)
+        self._model = model
+
+    def row(self): return self._row
+    def column(self): return self._col
+    def isValid(self): return self._valid
+    def data(self, role=0):
+        if self._model is not None:
+            return self._model.data(self, role)
+        return None
+    def sibling(self, row, col): return _ModelIndex(row, col, True, self._model)
+    def parent(self): return _ModelIndex(0, 0, False, self._model)
+    def internalPointer(self): return None
+
+
+class _ItemModel:
+    """Model exposed by the simple item widgets (QListWidget etc.)."""
+    rowsInserted = pyqtSignal(int, int)
+    rowsRemoved = pyqtSignal(int, int)
+    columnsInserted = pyqtSignal(int, int)
+    columnsRemoved = pyqtSignal(int, int)
+    dataChanged = pyqtSignal(object, object)
+    layoutChanged = pyqtSignal()
+    modelReset = pyqtSignal()
+
+    def __init__(self, owner):
+        self._signals = {}
+        self._owner = owner
+
+    def __getattr__(self, name):
+        if name.startswith('_'):
+            raise AttributeError(name)
+        return _NoOp()
+
+    def rowCount(self, parent=None): return self._owner.count()
+    def columnCount(self, parent=None): return 1
+
+    def index(self, row, col=0, parent=None):
+        return _ModelIndex(row, col, 0 <= int(row) < self.rowCount(), self)
+
+    def data(self, index, role=0):
+        try:
+            item = self._owner.item(index.row())
+        except Exception:
+            return None
+        if item is None:
+            return None
+        getter = getattr(item, 'data', None)
+        if callable(getter):
+            try:
+                return getter(role)
+            except Exception:
+                return None
+        return item
+
+    def item(self, row, col=0):
+        return self._owner.item(row)
+
+    # Qt's model-reset iterator API; harmless no-ops here.
+    def beginResetModel(self): pass
+    def endResetModel(self): self.modelReset.emit()
+
+
+def _make_scrollbar(parent):
+    try:
+        bar = QScrollBar()
+        # Internal helper object: not part of the rendered widget tree.
+        bar._props['visible'] = False
+        return bar
+    except Exception:
+        return _NoOp()
+
+
+def _make_list_item(text):
+    """Real QListWidgetItem (defined in _compat) with a text fallback."""
+    try:
+        return QListWidgetItem(str(text))
+    except Exception:
+        return _FallbackListItem(str(text))
+
+
+class _FallbackListItem:
+    def __init__(self, text=''):
+        self._text = str(text)
+    def text(self): return self._text
+    def setText(self, t): self._text = str(t)
+    def data(self, role=0): return self._text
+    def setData(self, *a): pass
+
+
 class _CompatMeta(type):
     """Make class-level enum namespaces permissive.
 
@@ -1134,18 +1264,32 @@ class QApplication:
     def quit(self):
         self._running = False
 
-    def processEvents(self, *a):
+    # Qt exposes these as static slots, so scripts call them both as
+    # ``QApplication.processEvents()`` and on an instance.
+    @staticmethod
+    def processEvents(*a):
         _drain_events()
 
-    def sendPostedEvents(self, *a):
+    @staticmethod
+    def sendPostedEvents(*a):
         _drain_events()
 
     @staticmethod
     def instance(): return _app
     @staticmethod
-    def primaryScreen(): return _NoOp()
+    def primaryScreen():
+        return _primary_screen()
+
     @staticmethod
-    def screens(): return []
+    def screens():
+        return [_primary_screen()]
+
+    @staticmethod
+    def desktop():
+        s = _primary_screen()
+        s.screenGeometry = s.geometry
+        s.availableGeometry = s.availableGeometry
+        return s
 
     def __getattr__(self, name):
         if name.startswith('_'):
@@ -1177,24 +1321,82 @@ class QLayout(QObject):
         if isinstance(parent, QWidget):
             parent._layout = self
 
+    def _adopt(self):
+        """Propagate this layout's parent widget to all of its items.
+
+        Scripts routinely build a layout detached and attach it later; until
+        then ``widget.parentWidget()`` must not return None, or code that asks
+        the parent for its layout crashes.
+        """
+        for item in self._items:
+            if isinstance(item, QWidget):
+                if item._parent is None:
+                    item._parent = self._parent
+            elif isinstance(item, QLayout):
+                if item._parent is None:
+                    item._parent = self._parent
+                item._adopt()
+
     def addWidget(self, w, *args, **kwargs):
-        w._parent = self._parent
+        if self._parent is not None and getattr(w, '_parent', None) is None:
+            w._parent = self._parent
         if kwargs.get('stretch') is not None or args:
             w._stretch = kwargs.get('stretch', args[0] if args else 0)
         self._items.append(w)
 
     def addLayout(self, l, *args, **kwargs):
-        l._parent = self._parent
+        if l._parent is None:
+            l._parent = self._parent
+        l._adopt()
         self._items.append(l)
 
     def insertWidget(self, index, w, *args, **kwargs):
-        w._parent = self._parent
+        if self._parent is not None and getattr(w, '_parent', None) is None:
+            w._parent = self._parent
+        n = len(self._items)
+        if index is None:
+            index = n
+        index = max(0, min(int(index), n))
         self._items.insert(index, w)
 
     def insertLayout(self, index, l, *args, **kwargs):
-        l._parent = self._parent
+        if l._parent is None:
+            l._parent = self._parent
+        l._adopt()
+        n = len(self._items)
+        if index is None:
+            index = n
+        index = max(0, min(int(index), n))
         self._items.insert(index, l)
 
+    def indexOf(self, w):
+        try:
+            return self._items.index(w)
+        except ValueError:
+            return -1
+
+    def removeWidget(self, w):
+        try:
+            self._items.remove(w)
+        except ValueError:
+            pass
+
+    def removeItem(self, item):
+        try:
+            self._items.remove(item)
+        except ValueError:
+            pass
+
+    def setStretch(self, i, s):
+        if 0 <= i < len(self._items):
+            try:
+                self._items[i]._stretch = s
+            except Exception:
+                pass
+
+    def setAlignment(self, *a): pass
+    def setSizeConstraint(self, c): pass
+    def setEnabled(self, b): pass
     def addStretch(self, *a): self._items.append({'type': 'stretch', 'props': {}})
     def addSpacing(self, n): self._items.append({'type': 'spacing', 'props': {'h': n}})
     def addItem(self, item): self._items.append(item)
@@ -1225,10 +1427,15 @@ class QGridLayout(QLayout):
     _layout_type = 'grid'
 
     def addWidget(self, w, row, col, *a, **k):
+        if self._parent is not None and getattr(w, '_parent', None) is None:
+            w._parent = self._parent
         w._grid = (row, col)
         self._items.append(w)
 
     def addLayout(self, l, row, col, *a, **k):
+        if l._parent is None:
+            l._parent = self._parent
+        l._adopt()
         l._grid = (row, col)
         self._items.append(l)
 
@@ -1282,6 +1489,10 @@ class QWidget(QObject):
     def setLayout(self, layout):
         self._layout = layout
         layout._parent = self
+        try:
+            layout._adopt()
+        except Exception:
+            pass
         _send({'t': 'tree', 'root': self.to_json()})
 
     def layout(self): return self._layout
@@ -1355,6 +1566,73 @@ class QWidget(QObject):
     def removeEventFilter(self, f): pass
     def setFocus(self): pass
     def hasFocus(self): return False
+    def setFocusPolicy(self, p): pass
+    def ensurePolished(self): pass
+
+    # --- style / font / palette -------------------------------------------
+    # Scripts measure text with ``widget.fontMetrics().horizontalAdvance()``
+    # and draw custom spin boxes with ``widget.style().subControlRect()``.
+    # Both must return real objects, not None, or the GUI dies during __init__.
+    def font(self):
+        f = self.__dict__.get('_font')
+        return f if f is not None else QFont()
+
+    def setFont(self, f):
+        self.__dict__['_font'] = f
+
+    def fontMetrics(self):
+        try:
+            return QFontMetrics(self.font())
+        except Exception:
+            return _NoOp()
+
+    def style(self):
+        global _style_singleton
+        if _style_singleton is None:
+            try:
+                _style_singleton = QStyle()
+            except Exception:
+                _style_singleton = _NoOp()
+        return _style_singleton
+
+    def palette(self):
+        try:
+            return QPalette()
+        except Exception:
+            return _NoOp()
+
+    def window(self):
+        w = self
+        while isinstance(w._parent, QWidget):
+            w = w._parent
+        return w
+
+    def devicePixelRatio(self): return 1.0
+    def devicePixelRatioF(self): return 1.0
+    def screen(self): return _primary_screen()
+    def winId(self): return self._id
+
+    # --- scroll areas ------------------------------------------------------
+    # QGraphicsView / QTextEdit / QScrollArea inherit these from
+    # QAbstractScrollArea in Qt. Scripts connect to ``valueChanged`` to track
+    # panning, so the bars must be live objects.
+    def horizontalScrollBar(self):
+        bar = self.__dict__.get('_hbar')
+        if bar is None:
+            bar = _make_scrollbar(self)
+            self.__dict__['_hbar'] = bar
+        return bar
+
+    def verticalScrollBar(self):
+        bar = self.__dict__.get('_vbar')
+        if bar is None:
+            bar = _make_scrollbar(self)
+            self.__dict__['_vbar'] = bar
+        return bar
+
+    def setHorizontalScrollBarPolicy(self, p): pass
+    def setVerticalScrollBarPolicy(self, p): pass
+    def setViewportMargins(self, *a): pass
     def update(self):
         _send({'t': 'draw', 'id': self._id, 'ops': self._painter_ops})
     def repaint(self): self.update()
@@ -1561,6 +1839,21 @@ class QButtonGroup(QObject):
         return next((b for b in self._buttons if getattr(b, '_group_id', -1) == ident), None)
 
 
+class _ComboItem:
+    """Lightweight QStandardItem stand-in returned by QComboBox.item()."""
+    def __init__(self, text=''):
+        self._text = str(text)
+        self._enabled = True
+        self._data = {}
+
+    def text(self): return self._text
+    def setText(self, t): self._text = str(t)
+    def setEnabled(self, b): self._enabled = bool(b)
+    def isEnabled(self): return self._enabled
+    def setData(self, value, role=0): self._data[role] = value
+    def data(self, role=0): return self._data.get(role, self._text if role in (0, None) else None)
+
+
 class QComboBox(QWidget):
     _widget_type = 'combo'
     currentIndexChanged = pyqtSignal(int)
@@ -1573,8 +1866,14 @@ class QComboBox(QWidget):
         self._set('currentIndex', -1, send=False)
 
     def addItem(self, text, data=None):
-        self._items.append(str(text))
-        self._set('items', list(self._items))
+        if isinstance(text, _ComboItem):
+            obj = text
+        else:
+            obj = _ComboItem(text)
+            if data is not None:
+                obj.setData(data, 0x0100)
+        self._items.append(obj)
+        self._set('items', [o.text() for o in self._items])
         if self._props.get('currentIndex', -1) < 0:
             self.setCurrentIndex(0)
 
@@ -1582,14 +1881,49 @@ class QComboBox(QWidget):
         for i in items:
             self.addItem(i)
 
+    def insertItem(self, index, text, data=None):
+        obj = text if isinstance(text, _ComboItem) else _ComboItem(text)
+        index = max(0, min(int(index), len(self._items)))
+        self._items.insert(index, obj)
+        self._set('items', [o.text() for o in self._items])
+
+    def insertItems(self, index, items):
+        for offset, item in enumerate(items):
+            self.insertItem(index + offset, item)
+
+    def removeItem(self, index):
+        if 0 <= index < len(self._items):
+            self._items.pop(index)
+            self._set('items', [o.text() for o in self._items])
+
     def clear(self):
         self._items = []
         self._set('items', [])
         self._set('currentIndex', -1)
 
+    def item(self, i):
+        return self._items[i] if 0 <= i < len(self._items) else None
+
+    def model(self):
+        m = self.__dict__.get('_model')
+        if m is None:
+            m = _ItemModel(self)
+            self.__dict__['_model'] = m
+        return m
+
     def itemCount(self): return len(self._items)
     def count(self): return len(self._items)
-    def itemText(self, i): return self._items[i] if 0 <= i < len(self._items) else ''
+    def itemText(self, i): return self._items[i].text() if 0 <= i < len(self._items) else ''
+
+    def setItemText(self, i, t):
+        if 0 <= i < len(self._items):
+            self._items[i].setText(t)
+            self._set('items', [o.text() for o in self._items])
+
+    def setItemEnabled(self, i, enabled):
+        if 0 <= i < len(self._items):
+            self._items[i].setEnabled(enabled)
+
     def currentText(self):
         i = self._props.get('currentIndex', -1)
         return self.itemText(i)
@@ -1601,11 +1935,23 @@ class QComboBox(QWidget):
         self.currentIndexChanged.emit(i)
         self.currentTextChanged.emit(self.itemText(i))
     def setCurrentText(self, t):
-        if t in self._items:
-            self.setCurrentIndex(self._items.index(t))
-    def findText(self, t): return self._items.index(t) if t in self._items else -1
-    def itemData(self, i): return None
-    def setItemData(self, i, v): pass
+        idx = self.findText(t)
+        if idx >= 0:
+            self.setCurrentIndex(idx)
+    def findText(self, t):
+        for i, item in enumerate(self._items):
+            if item.text() == t:
+                return i
+        return -1
+    def itemData(self, i):
+        obj = self.item(i)
+        return obj.data(0x0100) if obj is not None else None
+    def currentData(self):
+        return self.itemData(self.currentIndex())
+    def setItemData(self, i, v, role=0x0100):
+        obj = self.item(i)
+        if obj is not None:
+            obj.setData(v, role)
     def setEditable(self, b): self._set('editable', b)
     def setMaxVisibleItems(self, n): pass
 
@@ -1896,9 +2242,22 @@ class QMainWindow(QWidget):
         _send({'t': 'tree', 'root': self.to_json()})
 
     def centralWidget(self): return getattr(self, '_central', None)
-    def setMenuBar(self, m): pass
-    def menuBar(self): return None
-    def statusBar(self): return None
+    def setMenuBar(self, m):
+        self.__dict__['_menubar'] = m
+    def menuBar(self):
+        mb = self.__dict__.get('_menubar')
+        if mb is None:
+            mb = QMenuBar(self)
+            mb._props['visible'] = False
+            self.__dict__['_menubar'] = mb
+        return mb
+    def statusBar(self):
+        sb = self.__dict__.get('_statusbar')
+        if sb is None:
+            sb = QStatusBar(self)
+            sb._props['visible'] = False
+            self.__dict__['_statusbar'] = sb
+        return sb
     def addDockWidget(self, *a): pass
     def showMaximized(self): self.show()
     def showMinimized(self): self.show()
@@ -2088,20 +2447,86 @@ class QMenu(QWidget):
 class QListWidget(QWidget):
     _widget_type = 'list'
     currentRowChanged = pyqtSignal(int)
+    currentItemChanged = pyqtSignal(object, object)
     itemClicked = pyqtSignal(object)
+    itemSelectionChanged = pyqtSignal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._items = []
+        self._item_objs = []
         self._set('currentRow', -1, send=False)
     def addItem(self, item):
-        self._items.append(str(item))
+        # Scripts pass either a string or a QListWidgetItem; keep both the
+        # renderer's plain text list and the item object in sync.
+        if isinstance(item, str) or not hasattr(item, 'text'):
+            obj = _make_list_item(item)
+        else:
+            obj = item
+        self._item_objs.append(obj)
+        self._items.append(str(item if isinstance(item, str) else obj.text()))
         self._set('items', list(self._items))
+        try:
+            self._model_signal('rowsInserted', len(self._items) - 1, len(self._items) - 1)
+        except Exception:
+            pass
     def addItems(self, items):
         for i in items: self.addItem(i)
-    def clear(self): self._items = []; self._set('items', [])
+    def clear(self):
+        self._items = []
+        self._item_objs = []
+        self._set('items', [])
+        self._model_signal('modelReset')
     def count(self): return len(self._items)
-    def item(self, i): return self._items[i] if 0 <= i < len(self._items) else None
+
+    def item(self, i):
+        if not (0 <= i < len(self._item_objs)):
+            return None
+        obj = self._item_objs[i]
+        # Keep the renderer's text list in sync when a script edits the item.
+        if hasattr(obj, 'setText') and not getattr(obj, '_shim_hooked', False):
+            try:
+                _orig_set = obj.setText
+
+                def set_text(t, _orig=_orig_set, _i=i):
+                    _orig(t)
+                    self._items[_i] = str(t)
+                    self._set('items', list(self._items))
+
+                obj.setText = set_text
+                obj._shim_hooked = True
+            except Exception:
+                pass
+        return obj
+
+    def takeItem(self, row):
+        if 0 <= row < len(self._items):
+            self._items.pop(row)
+            obj = self._item_objs.pop(row)
+            self._set('items', list(self._items))
+            self._model_signal('rowsRemoved', row, row)
+            return obj
+        return None
+    def row(self, item):
+        try:
+            return self._item_objs.index(item)
+        except ValueError:
+            return -1
+    def model(self):
+        m = self.__dict__.get('_model')
+        if m is None:
+            m = _ItemModel(self)
+            self.__dict__['_model'] = m
+        return m
+    def setModel(self, m):
+        self.__dict__['_model'] = m
+    def _model_signal(self, name, *a):
+        m = self.__dict__.get('_model')
+        if m is not None:
+            sig = getattr(m, name)
+            sig.emit(*a)
+    def itemDelegate(self): return _NoOp()
+    def setItemDelegate(self, d): pass
     def currentItem(self):
         i = self._props.get('currentRow', -1)
         return self.item(i)
@@ -2110,6 +2535,12 @@ class QListWidget(QWidget):
         self._set('currentRow', i)
         self.currentRowChanged.emit(i)
     def setSelectionMode(self, m): pass
+    def selectedItems(self):
+        i = self._props.get('currentRow', -1)
+        it = self.item(i)
+        return [it] if it is not None else []
+    def setCurrentItem(self, item):
+        self.setCurrentRow(self.row(item))
 
 
 class QDialog(QWidget):
@@ -2270,8 +2701,23 @@ class QFont(metaclass=_CompatMeta):
 
 
 class QIcon:
-    def __init__(self, *a): pass
-    def isNull(self): return True
+    def __init__(self, *a):
+        self._source = a[0] if a else None
+
+    def isNull(self): return False
+    def pixmap(self, *a): return QPixmap()
+    def addPixmap(self, *a): pass
+    def setThemeName(self, n): pass
+    def themeName(self): return ''
+    def actualSize(self, *a):
+        try:
+            return QSize(16, 16)
+        except Exception:
+            return None
+
+    @staticmethod
+    def fromTheme(name, fallback=None):
+        return QIcon(name)
 
 
 def _install_flat_aliases(cls, namespaces):

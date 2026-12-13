@@ -109,6 +109,86 @@ def main():
     _ = QtWidgets.QStyle.StandardPixmap.SP_FileIcon
     _ = QtGui.QImage.Format.Format_RGB32
 
+    # --- widget API behaviour used by community script GUIs ----------------
+    # Font metrics, QStyle, scroll bars and item models must return real
+    # objects: scripts call them during __init__ and a None kills the GUI.
+    metrics = QtWidgets.QLabel("x").fontMetrics()
+    if not isinstance(metrics.horizontalAdvance("Region Strength"), int):
+        failures.append("fontMetrics().horizontalAdvance() is not an int")
+    icon = QtWidgets.QWidget().style().standardIcon(
+        QtWidgets.QStyle.StandardPixmap.SP_DialogOkButton)
+    if icon is None or icon.isNull():
+        failures.append("style().standardIcon() returned a null icon")
+
+    scroll_host = QtWidgets.QWidget()
+    bar = scroll_host.verticalScrollBar()
+    seen_values = []
+    bar.valueChanged.connect(seen_values.append)
+    bar.setRange(0, 500)
+    bar.setValue(42)
+    if bar.value() != 42 or bar.minimum() != 0 or bar.maximum() != 500:
+        failures.append("scroll bar range/value not tracked")
+    if seen_values != [42]:
+        failures.append("scroll bar valueChanged did not fire")
+    if any(c is bar for c in scroll_host._children):
+        failures.append("internal scroll bar leaked into the widget tree")
+
+    listw = QtWidgets.QListWidget()
+    model = listw.model()
+    inserted = []
+    model.rowsInserted.connect(lambda first, last: inserted.append((first, last)))
+    listw.addItem("one")
+    listw.addItem(QtWidgets.QListWidgetItem("two"))
+    if model.rowCount() != 2 or inserted != [(0, 0), (1, 1)]:
+        failures.append("QListWidget model rowsInserted/rowCount mismatch")
+    if listw.item(0).text() != "one":
+        failures.append("QListWidget.item() does not return a text item")
+    listw.item(1).setText("TWO")
+    if listw._props.get("items") != ["one", "TWO"]:
+        failures.append("QListWidgetItem.setText does not update the render props")
+    if listw.takeItem(0).text() != "one" or model.rowCount() != 1:
+        failures.append("QListWidget.takeItem broken")
+
+    # A detached layout attached later must still propagate parents so that
+    # ``widget.parentWidget().layout()`` works (osc-multi-night-stacking).
+    outer = QtWidgets.QVBoxLayout()
+    form2 = QtWidgets.QFormLayout()
+    check = QtWidgets.QCheckBox("stack")
+    form2.addRow("Option", check)
+    outer.addLayout(form2)
+    host = QtWidgets.QWidget()
+    host.setLayout(outer)
+    if check.parentWidget() is not host or host.layout() is not outer:
+        failures.append("nested layout did not propagate parentWidget()")
+    side = QtWidgets.QHBoxLayout(host)
+    side.insertWidget(side.indexOf(check), QtWidgets.QLabel("x"))
+    if side.count() != 1:
+        failures.append("insertWidget(indexOf(...)) with -1 index failed")
+
+    # Qt static application helpers.
+    QtWidgets.QApplication.processEvents()
+    QtGui.QGuiApplication.processEvents()
+    centre = QtWidgets.QApplication.primaryScreen().availableGeometry().center()
+    if not (hasattr(centre, "x") and isinstance(centre.x(), int)):
+        failures.append("primaryScreen().availableGeometry().center() broken")
+
+    # Combo box model: scripts disable individual entries (Starless) and read
+    # the model back (Workflow_Companion).
+    cmb = QtWidgets.QComboBox()
+    cmb.addItems(["a", "b", "c"])
+    cmodel = cmb.model()
+    if cmodel.rowCount() != 3 or cmb.findText("c") != 2:
+        failures.append("QComboBox model/findText mismatch")
+    entry = cmodel.item(0)
+    if entry is None or entry.text() != "a":
+        failures.append("QComboBox.model().item() missing")
+    entry.setEnabled(False)
+    if entry.isEnabled():
+        failures.append("QComboBox item setEnabled ignored")
+    cmb.setItemText(1, "B")
+    if cmb.itemText(1) != "B" or cmb._props.get("items") != ["a", "B", "c"]:
+        failures.append("QComboBox.setItemText not reflected in props")
+
     import json
     payload = json.dumps(win.to_json())
     if len(payload) < 50:
