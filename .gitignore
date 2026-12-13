@@ -1,0 +1,52 @@
+# --- Build outputs ---------------------------------------------------------
+android/app/build/
+android/build/
+android/.gradle/
+android/.kotlin/
+android/app/.cxx/
+android/local.properties
+android/.idea/
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# --- Native dependency tree ------------------------------------------------
+# 2 GB of OpenCV SDK, Termux debs, prebuilt libs and build scratch. Restored
+# separately (see "Native dependencies" in README.md); only the small build
+# scripts and toolchain files under deps/ are tracked.
+deps/arm64-v8a/
+deps/build-siril/
+deps/opencv/
+deps/python/
+deps/src/
+deps/termux/
+deps/termux-x11/
+deps/python-extra/
+deps/python-pip/
+
+# Downloaded SDK archives (large; see README)
+deps/opencv-android-sdk.zip
+
+# Generated native libraries copied out of deps/ for packaging.
+android/app/src/main/jniLibs/
+
+# --- Python ---------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# --- Logs and scratch -----------------------------------------------------
+*.log
+build.log
+gradle-build.log
+shm/
+*.tmp
+
+# --- OS / editors ---------------------------------------------------------
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

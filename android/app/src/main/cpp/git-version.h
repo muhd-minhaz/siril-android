@@ -1,0 +1,6 @@
+#ifndef GIT_VERSION_H
+#define GIT_VERSION_H
+#define SIRIL_GIT_VERSION "1.4.5"
+#define SIRIL_GIT_VERSION_ABBREV "1.4.5"
+#define SIRIL_GIT_LAST_COMMIT_YEAR "2024"
+#endif

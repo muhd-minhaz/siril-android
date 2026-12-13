@@ -1,0 +1,1118 @@
+# Status / handoff notes
+
+Last session: 2026-11-12. Device disconnected on request; engine and GUI
+verified on the Poco X5 Pro before disconnecting.
+
+## Verified on device (Poco X5 Pro, Android 14, arm64-v8a)
+
+- `libsiril.so` loads and headless init completes:
+  `Welcome to siril 1.4.5 for linux (aarch64)`, file types listed, CWD set.
+- OpenMP enabled through NDK `libomp.so`: `Parallel processing enabled:
+  using 8 logical processors.` (was 1 before).
+- Command execution via JNI works: `help` prints the full command list.
+- Script execution works, e.g.:
+  ```
+  requires 1.4.0
+  load /data/local/tmp/test.fits
+  stat
+  autostretch
+  crop 10 10 100 100
+  savejpg /data/user/0/org.siril.android/files/out 90
+  save /data/user/0/org.siril.android/files/out.fits
+  ```
+  All commands succeed; JPG and FITS are written to app storage.
+- Image preview bridge works: `getPreview()` returns a downsampled ARGB
+  bitmap; verified visually (100x100 crop rendered in the app).
+- Note: Siril scripts require a `requires <version>` line at the top; without
+  it the script stops at the first command (by design).
+
+## Current UI
+
+- Compose screen: preview pane, image info, command field + Run, built-in
+  script chips, scrolling console log, Open (SAF multi-file import) and
+  Refresh buttons.
+- Assets: `siril-data/*.csv` and `siril-scripts/*.ssf` are copied to
+  `filesDir` on first launch (marker `.assets_v2`).
+- Test hooks (debug only): launch with
+  `--es cmd "<command>"` or `--es script <path>`.
+
+## Work in progress when the session ended
+
+Enabling JXL / XISF / HEIF image formats. Changes already made:
+- `config.h`: `HAVE_LIBJXL`, `HAVE_LIBJXL_THREADS`, `HAVE_LIBXISF`,
+  `HAVE_LIBHEIF` set to 1.
+- `CMakeLists.txt`: links `libjxl.so`, `libjxl_threads.so`, `libXISF.so`,
+  `libheif.so`.
+- Termux packages fetched into `E:\sirildeps\arm64-v8a`: libjxl, libxisf,
+  libheif, libde265, libaom, libdav1d, librav1e, libx264, libx265, highway,
+  giflib.
+
+A standalone native build (`E:\sirildeps\build-siril`) has now completed
+successfully: `[147/147] Linking CXX shared library libsiril.so`, no errors.
+The bundle was then refreshed:
+
+- `collect_libs.py` -> `copied 87 libraries`
+- `unversion_elf.py` -> `0 renamed` (already unversioned)
+- `check_needed.py` -> `All NEEDED libraries resolve within the bundle
+  (plus platform libs)`
+
+The APK was rebuilt and verified on device (2026-11-14):
+
+```
+Supported file types: BMP, PIC, PGM/PPM, RAW, FITS-CFA, SER, TIFF, XISF,
+JPG, JPEG XL, PNG, HEIF, AVIF
+```
+
+Verified end to end with scripts:
+
+- HEIF: loaded a multi-image `.heic` (takes the primary image; 1280x854 RGB)
+- AVIF: loaded a `.avif` (403x302 RGB)
+- JPEG XL: `savejxl` then `load` round-trip (256x256, 16-bit)
+- XISF: generated with the Python `xisf` package, loaded and `stat`-ed
+
+Two fixes were needed for this:
+
+1. `libsiril.so` was linked against `libheif.so.1` while the APK only carries
+   `libheif.so`; the dependency prefix was unversioned with
+   `unversion_elf.py` so the link now emits `libheif.so`.
+2. Prebuilt Termux `libXISF.so` references `__hash_memory`, which NDK r27's
+   `libc++_shared.so` no longer exports. `jni_bridge.cpp` now provides a
+   deterministic FNV-1a implementation of that symbol.
+3. `read_single_image()` was called with `allow_dialogs=TRUE`; in headless
+   mode HEIF loading tried to open a GTK chooser dialog and aborted. It now
+   passes `!com.headless`, so headless loads pick the primary image.
+
+Note: XISF is read-only in Siril; HEIF/AVIF writing is only reachable through
+the GUI save dialog, not a CLI command in this version.
+
+## End-to-end UI workflow verified (2026-11-15)
+
+Real 3-frame FITS sequence (`files/work/light_00001..3.fits`), driven only
+through the Compose UI in landscape:
+
+1. Conversion tab lists the working-directory images (Source list), with
+   Add/Remove/Clear/Refresh.
+2. `Convert` produced `converted_.seq` plus `converted_00001..3.fit` symlinks.
+   Siril names the sequence `converted_` (normalize_seqname adds `_`), and on
+   POSIX FITS->FITS conversion always creates symlinks in
+   `symlink_uniq_file()`, whatever the Symbolic Link checkbox says.
+3. Stacking tab `Start stacking` produced `converted_stacked.fit`; the result
+   is loaded automatically and the preview shows `256 x 256, mono`.
+
+Implementation changes made for this:
+
+- Conversion now mirrors `gui/conversion.c initialize_convert()` instead of the
+  CLI `convert` command. New JNI entry point
+  `NativeBridge.convertFiles(files[], destroot, start, outputType, debayer,
+  makeLink)`: it fills `_convert_data` with the explicit file list, starts
+  `convert_thread_worker` and waits for `get_thread_run()` like
+  `processcommand(..., TRUE)`. The CLI command scans the whole CWD, so a second
+  run picked up its own output symlinks and produced self-referencing links.
+- `SirilController.refreshWorkFiles()` scans the working directory for image
+  files and skips frames that belong to an existing `.seq` (prefix + digits).
+  Called at init, after import, after conversion.
+- Each control-centre tab now keeps its own `ScrollState`
+  (`remember(selectedTab) { ScrollState(0) }`), so switching tabs no longer
+  inherits the previous scroll offset.
+- Stacking appends `load <sequence>stacked.fit` (or `<out>.fit`) so the result
+  appears in the image pane, like the desktop does.
+
+Note for landscape testing: `adb shell input swipe` with 300-400 ms and a
+start point on a label/blank area scrolls reliably; very slow drags and swipes
+starting on a checkbox/text-field row are often swallowed.
+
+## Dialogs ported (2026-11-16)
+
+First Gtk dialogs reimplemented in Compose (`ui/SirilDialogs.kt`):
+
+- **Statistics** (`StatWindow.ui`) — opens from Processing -> Image Analysis ->
+  Statistics, runs `stat`, prints the real per-layer statistics. The
+  "Normalized Real [0, 1]" checkbox divides the displayed values by 65535;
+  "Per CFA channel" re-runs with `-cfa`. "Execute" re-runs.
+- **FITS Header** (`keywords_dialog.ui`) — read-only `dumpheader` output.
+- **Information** (`file_information_dialog.ui`) — focal length, pixel size
+  X/Y, binning combo (1x1..4x4, 1x2, 1x3), "Real pixel size" (= `binning_update`),
+  computed sampling (`RADCONV / focal * pixel`) and "Save as default values".
+  Values are read/written through new JNI entry points
+  `getCameraInfo`/`setCameraInfo`/`saveCameraDefaults`/`clearCameraInfo`, which
+  touch `gfit.keywords` exactly like the desktop callbacks, so edits end up in
+  the saved FITS header.
+- **Asinh Transformation** (`asinh_dialog.ui`) — stretch factor (1..100) and
+  black point (0..0.2) sliders, "Preview" toggle, "Human-weighted luminance",
+  clip-mode combo (Clip / Rescale / RGB Blend / Global Rescale), Reset/Apply/
+  Cancel. Slider changes update the image live through a non-destructive
+  preview (see below); Apply re-runs the real `asinh [-human] <stretch>
+  [<offset>] -clipmode=<mode>` command so undo and statistics stay correct.
+- **About Siril**, and a generic `NotPortedDialog` placeholder for everything
+  else in the menus.
+
+`runCommandCapture(cmd)` in JNI now also strips the command processor's
+"Running command:" echo before handing the text to a dialog.
+
+### Floating, compact dialogs (2026-11-16, late)
+
+Dialogs are no longer near-full-screen modal windows. `SirilDialogFrame` is a
+`Popup` (no scrim, no dimming) that:
+
+- is 372 dp wide (540 dp for wide dialogs such as Statistics / FITS Header)
+  and wraps its content, capped at 66% of the screen height in landscape and
+  60% in portrait, so the image always remains visible;
+- docks to the right edge in landscape (image on the left) and to the bottom
+  in portrait;
+- can be dragged by its title bar and collapsed with the "—" button;
+- has no dismiss-on-outside-click, so taps on the image do not close it.
+
+### Immersive full-screen UI (2026-11-16, late)
+
+`MainActivity.enterImmersiveMode()` sets `decorFitsSystemWindows=false` and
+hides the status bar plus navigation bar / gesture hint with
+`BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`; bars are re-hidden on focus loss
+(rotation, returning from a dialog). Only the display-cutout inset is kept, so
+the punch-hole camera is not covered. `FLAG_KEEP_SCREEN_ON` is set while the
+activity is visible.
+
+### Touch adaptations (2026-11-16, late)
+
+- `ui/Widgets.kt`: `CompactSlider`, a 22 dp slider that accepts taps and drags
+  anywhere on its track (Material's Slider forces a 48 dp touch target that
+  does not fit the desktop-dense toolbars).
+- Image canvas: one-finger drag pans, pinch zooms, double-tap resets to fit;
+  `+ / − / Fit / 1:1` buttons still work.
+- Menus: 13 sp rows, submenu chevrons, a real "← parent" back row, scrolling
+  long pages, larger header buttons; CWD/LiveStack/undo/redo use icon glyphs
+  like the desktop header bar.
+- Bottom toolbar: compact Min/Max sliders, a three-row Min/Max · MIPS-LO/HI ·
+  User radio group that now shows all three options, and a scrollable tool
+  strip.
+
+### Non-destructive live preview (engine)
+
+New JNI entry points `beginPreview()`, `updateAsinhPreview(...)` and
+`endPreview(keep)` keep a backup `fits` (via `copyfits`) while a stretching
+dialog is open, restore the original pixels on every slider change and
+re-apply the transform, exactly like the desktop `asinh_update_preview()` /
+`copy_backup_to_gfit()` scheme. Cancel restores the backup; Apply reverts and
+then runs the command through the normal pipeline.
+
+## Post-processing dialogs
+
+`ui/PostProcessingDialogs.kt` ports the processing menu dialogs to the same
+floating, draggable, collapsible frame used by Asinh. All of them keep the live
+image visible and only take effect on Apply:
+
+- Histogram Transformation (MTF): shadows/midtones/highlights, RGB channel
+  selection, live preview via `apply_linked_mtf_to_fits`.
+- Generalised Hyperbolic Stretch: stretch type (normal, inverse, mod. asinh,
+  inverse mod. asinh, linear), colour model, D (log space, converted with
+  `expm1` for the preview), B, LP/SP/HP/BP, channels, live preview.
+- Curves: touch curve editor (tap to add, drag to move, double-tap to delete),
+  cubic/linear interpolation, RGB channels, live preview through
+  `apply_curve`; Apply records an undo state through `undo_save_state`.
+- Pixel Math: RGB/K expression field with optional rescale range.
+- Saturation, Remove Green Noise, Background Extraction, CLAHE, Banding
+  Reduction, Unpurple, Rotational Gradient: parameter forms mapped to `satu`,
+  `rmgreen`, `subsky`, `clahe`, `fixbanding`, `unpurple`, `rgradient` with an
+  optional command preview.
+- Resample, Binning, Rotation: scale/factor/angle, interpolation, crop/clamp.
+- Noise Reduction (`denoise`), Edge Preserving Filter (`epf`) and
+  Deconvolution (`rl`/`sb`/`wiener`): parameter forms with preview off by
+  default because they are CPU intensive.
+- Save As: FITS/TIFF/PNG/JPEG, JPEG quality, SAF `CreateDocument` destination.
+  The engine writes a temporary file in `files/work`, which is copied to the
+  document URI (Snapshot uses the same dialog).
+
+JNI additions: `restorePreview`, `updateMtfPreview`, `updateGhtPreview`,
+`updateCurvePreview`, `applyCurve`, `updatePreviewCommand`. The generic
+command preview restores the backup before each run, so effects never compound.
+`beginPreview` now discards (and reverts) a stale session left open by an
+orientation change.
+
+### Docked-pane verification (2026-11-20)
+
+Verified on device with the new split layout, every dialog opening inline in
+the right pane and restoring the control centre on close:
+
+- Histogram: baseline 114.25 → preview 137.57, Cancel restores 114.25.
+- GHT: D = 1.945 preview 211.79, Cancel restores 114.25.
+- Curves: tap-to-add point preview 184.84, Apply keeps 184.84, control centre
+  returns.
+- Saturation: docked form renders with Amount/Background/Hue/Preview.
+- Median: preview and Apply both 185.73, dialog closes cleanly.
+- Deconvolution/Filters submenu reachable; the Filters list scrolls with a
+  swipe (Median is below the fold).
+- Save As: FITS written to `/sdcard/Download/image.fits` (267840 bytes) and
+  the app resumes after the SAF picker.
+
+Fixed during verification: `savepng`/`savejpg`/`savetif` append their own
+extension, so the temporary path passed by `exportImage` already having
+`.png` produced `…image.png.png`, and the SAF document was left at 0 bytes.
+The engine path now excludes the extension and failed exports delete the
+empty document. After the fix all four formats write real files to
+`/sdcard/Download`: FITS 267840 B, TIFF 140128 B, PNG 102909 B, JPEG 12701 B.
+
+Still not ported: manual registration, star picking/comet, color
+calibration/PCC/SPCC, wavelet layers, cosmetic correction, StarNet,
+linearmatch, sequence export. Channel extraction (`split`), RGB composition
+(`rgbcomp`), CCM (`ccm`), FFT (`fftd`/`ffti`) and CFA split/merge
+(`split_cfa`/`merge_cfa`) are now available as docked dialogs. Median filter,
+noise reduction (`denoise`), EPF and deconvolution are available through the
+matching CLI commands (with live preview disabled by default where the
+processing is heavy).
+
+## Right-pane layout (2026-11-20)
+
+Requested redesign implemented and installed:
+
+- Landscape is split in half: the image notebook occupies the left half only.
+- The right half hosts the control-centre notebook (Conversion/Sequence/
+  Calibration/Registration/Plot + console) when no processing window is open.
+- Opening any post-processing dialog (Histogram, GHT, Curves, Pixel Math,
+  Saturation, filters, geometry, Save As, …) replaces the notebook in the
+  right half instead of floating over the image. `LocalDockedDialog` in
+  `SirilDialogs.kt` switches `SirilDialogFrame` to inline mode.
+- The sequence bar, min/max sliders, display-mode selectors and the wrapped
+  tool buttons are docked under the right pane.
+- Header is now icon-based with grouped dropdowns: File (Open, Recent, Save,
+  Save As, Snapshot, CWD, LiveStack), Undo/Redo icons, Processing, Tools,
+  Scripts, hamburger, Precision, panel toggle. Material icons extended is a
+  new dependency.
+- Portrait places the same right-hand column under the image (see the
+  portrait split section below).
+
+Verified: Curves tap-to-add point updates the image (79.35 → 142.43), Apply
+keeps the effect, Cancel restores; GHT slider preview works (D = 2.487).
+Undo/Redo: previously only Curves recorded an undo state. `NativeBridge.runCommand`
+now calls `undo_save_state(&gfit, ...)` + appends to `gfit.history` before every
+command, and the denoise internal save was guarded with `!com.headless` to avoid
+duplicates. Verified on device: `neg` followed by the Undo toolbar button restores
+the original image, Redo re-applies.
+
+## Portrait split layout (2026-11-21)
+
+The portrait window is now divided like the desktop window instead of using an
+overlay drawer:
+
+- The header (File, Undo/Redo, Processing, Tools, Scripts, Menu, Precision,
+  Panels) is identical in both orientations.
+- The image notebook (RGB tabs, canvas, zoom/pan, info overlay) occupies the
+  top part of the remaining area.
+- A draggable separator (`SplitHandle`) adjusts the split fraction, clamped to
+  20–72 % of the area; the default is 42 % image / 58 % panel.
+- The bottom part is exactly the landscape right-hand column: control-centre
+  notebook, or the active processing dialog docked in its place, followed by
+  the sequence bar, min/max sliders, display modes and tool strip.
+- Processing/settings windows (Histogram, GHT, Curves, Asinh, Background
+  Extraction, filters, geometry, Save As, …) therefore open in the bottom panel
+  in portrait instead of floating over the image. `LocalDockedDialog` is
+  provided around `PostProcessingDialogHost` in both orientations.
+- The Asinh dialog now goes through the same docked path as the other stretch
+  dialogs (`win.asinh-processing` maps to `postDialog`, added to the host).
+- Other windows (Statistics, FITS Header, Information, About) still float.
+- Extracted `RightPane` and `DisplayDock` composables so landscape and portrait
+  render the identical right-hand column.
+
+Background Extraction: dialog already wired to `win.background-extr-processing`
+and verified on device in portrait — opens docked in the bottom pane, runs
+`subsky` (RBF/polynomial, samples, tolerance, smoothing, dither) on Apply
+(128.46 baseline → 128.47 at default tolerance 1.0), Cancel restores the
+original via `finishPreview()`. Live preview is available via the Preview
+checkbox but the threaded `subsky` produces only a marginal change in preview
+mode; Apply is the reliable path. The "Add dither" checkbox was replaced with a "Generate samples" button that auto-generates sample boxes based on current settings. Sample boxes
+are now **blue**. Tapping the preview adds a sample (empty area) or removes
+one (on a box); box size derived from samples-per-line (imageWidth/(samples*2),
+clamped 2..12). `from_ui = use_existing` in `process_subsky` prevents samples
+being freed during preview, so manual edits persist. Verified on device: button
+shows "Add dither", blue boxes render.
+2..12). A `ProcessingPopup` overlay (progress bar + console log tail +
+Minimize/Cancel) is shown while `controller.busy` is true. Undo/redo fixed via
+runCommand-level undo_save_state.
+
+## Compositing / colour / FFT / CFA dialogs (2026-11-22)
+
+Added docked dialogs wired through `PostProcessingDialogHost`:
+
+- **Channel Extraction** (`win.split-channel-processing`): RGB/HSL/HSV/Cielab
+  mode picker plus the three output names; optional automatic reload of the
+  first extracted channel. Runs `split` with absolute paths in the working
+  directory and `load` afterwards. Verified on device (dialog opens; on the
+  mono test image the engine correctly reports "command is not for monochrome
+  images").
+- **RGB Compositing** (`win.rgb-compositing-processing`): red/green/blue input
+  names, output name, metadata-sum toggle and optional result reload. Emits
+  `rgbcomp … -out=… [-nosum]`, then `load` when requested. Does not require a
+  loaded image.
+- **Color Conversion Matrix** (`win.ccm-processing`): editable 3×3 matrix,
+  gamma slider, identity reset. Emits `ccm m00 … m22 gamma`. Verified on
+  device: dialog renders docked and Apply runs without errors.
+- **Fourier Transform** (`win.fft-processing`): Forward/Inverse selector and
+  modulus/phase file names. Emits `fftd`/`ffti` with absolute paths; the
+  engine displays the modulus (forward) or reconstructed image (inverse).
+- **Split CFA / Merge CFA** (`win.split-cfa-processing`,
+  `win.merge-cfa-processing`): `split_cfa` in the working directory and
+  `merge_cfa` with a RGGB/BGGR/GBRG/GRBG pattern picker. Merge loads the
+  reconstructed Bayer image.
+
+Keyboard/IME: added `android:windowSoftInputMode="adjustResize"` to
+`MainActivity`; with the keyboard open the header stays at y=100–232 and its
+buttons remain tappable (verified via uiautomator while `mInputShown=true`).
+
+Build: `:app:compileDebugKotlin` and `assembleDebug` succeed. On-device
+verification pending (wireless ADB was offline when this was written).
+
+## UI direction
+
+
+Target is an exact replica of Siril's UI, menus and dialogs, rebuilt natively
+in Jetpack Compose (no Termux, no VNC, no external app at runtime). The APK is
+self-contained: every native dependency is bundled in `jniLibs`.
+
+Progress (2026-11-14):
+
+- `tools/extract_ui_spec.py` parses `siril/src/gui/uifiles/siril.ui` and all
+  dialog `.ui` files, writing `assets/ui/menus.json` and `dialogs.json`.
+  It understands GtkPopoverMenu *pages* (the way Siril's menu bar works).
+- Compose main window built from the same structure as `siril.ui`:
+  - header bar: icon buttons (File/Recent/Save group, Undo, Redo,
+    Processing, Tools, Scripts, hamburger, Precision, Panels, Mem)
+  - Processing/Tools/hamburger menus reproduce the exact labels and page
+    navigation (verified on device, including the Stretches submenu)
+  - image notebook tabs Red/Green/Blue/RGB
+  - right half: control-centre notebook, replaced by the active processing
+    dialog; sequence bar and display tools docked underneath
+  - min/max sliders and Min/Max, MIPS-LO/HI, User display modes
+  - command entry and collapsible console log
+- Engine JNI kept intact; controller splits UI state (`SirilController`).
+
+Next UI steps:
+
+1. Port the remaining dialogs to Compose: Preferences (`settings_window.ui`),
+   Open/conversion file chooser (SAF directory), split channels, RGB
+   compositing, color calibration/PCC/SPCC, wavelet layers.
+2. Image selection / ROI and the cut profile, on top of the new pan/zoom
+   gestures.
+3. RGB layer previews (preview bridge currently returns a single composite).
+4. Tidy the control-centre content in the narrower right half (the Source
+   file list can overlap the console entry; sections should default to
+   collapsed).
+5. Statistics/FITS Header/Information/Asinh and the post-processing dialogs
+   are done; the rest still falls back to `NotPortedDialog`.
+
+## Gesture and Background Extraction fixes (2026-11-22, late)
+
+- **Preview panning/zooming fixed.** `ImageCanvas` now uses a single
+  `awaitEachGesture` detector that resets the accumulated drag whenever a
+  finger goes down or up (the old two-detector setup measured the first move
+  from the wrong pointer, so pinch-to-pan jumped). Pinch zoom now zooms
+  around the pinch centroid and adds the centroid movement. Tap-to-image
+  coordinate math now accounts for the `graphicsLayer` scale-about-centre
+  transform and the 4 dp padding, so taps land on the correct image pixel
+  after pan/zoom. The gesture detector moved onto the `Image` itself, so taps
+  on the preview's zoom buttons no longer also add a background sample.
+- **Background Extraction reworked to match Siril desktop.**
+  - Sample boxes now use the desktop geometry exactly: a square outline of
+    `SAMPLE_SIZE` (25) image pixels, stroked at a constant 1.5 screen px,
+    in the configured (blue) colour. `sampleBoxRadius` is no longer derived
+    from `samples-per-line`.
+  - Correction type picker (Subtract/Divide), "Keep all samples", "Add
+    dither", "Show original image" (press-and-hold) and a full-width
+    "Compute Background" button added; "Generate"/"Add dither"/"Clear" now
+    sit on one row. Stepper buttons added to Smoothing/Samples per line/Grid
+    tolerance, with sliders below.
+  - "Add dither" is now a button that auto-generates samples with dither
+    enabled (not a checkbox).
+  - Manual sample add/remove persists via the `from_ui` fix in
+    `process_subsky`; JNI gained `clearBackgroundSamples`.
+  - `process_subsky` honours `-divide` (new `correction` field) in addition
+    to `-subtract`.
+
+## Erase mode, desktop box colour and dropdowns (2026-11-22, late)
+
+- Background Extraction sample boxes now use Siril desktop's default colour
+  `rgba(255, 51, 26, 1.0)` (orange-red) instead of blue.
+- Added an **Erase samples** toggle button. When active (shown as "Erasing: ON"
+  in the error colour), every tap on the preview removes the nearest sample
+  box regardless of how far the tap is from the box. The engine's
+  `remove_background_sample()` already removes the closest sample to the
+  tapped image coordinate, so this works with tiny boxes. Propagated through
+  `MainScreen` → `RightPane` → `PostProcessingDialogHost` →
+  `BackgroundExtractionDialog`; erase mode resets when the dialog closes.
+- `ChoiceRow` is now a real dropdown menu (`DropdownMenu` + `DropdownMenuItem`)
+  showing the current option and a chevron. This applies to all ~18 pickers
+  that used the old click-to-cycle behaviour (interpolation method, correction
+  type, hue, protection method, Bayer pattern, etc.), verified on device.
+
+## Preview and sample-generation fixes (2026-11-22, final)
+
+- **Fixed the "colour-map" preview on real images.** Adding/removing a sample
+  used to call `updatePreviewCommand(cmd)` immediately, which ran `subsky`
+  on every tap and showed a half-finished RBF model (smooth blue/yellow
+  blobs, no stars). Sample taps now only edit the sample list and restore the
+  original preview; the correction is applied only by "Compute Background",
+  exactly like Siril desktop.
+- Background Extraction no longer generates samples automatically when the
+  dialog opens (desktop waits for the Generate button). Opening the dialog
+  clears leftover samples. Generate / Add dither still use Siril's own
+  `generate_samples()` (25×25 box median, `median + tolerance*MAD` rejection,
+  default tolerance 2.0) with no custom filtering.
+
+## Pending features implemented while device was unavailable (2026-11-22)
+
+- **Tap-to-sample mapping fixed on real TIFFs**: the sample-box overlay now
+  uses exactly the same layout/transform as the Image node, so a tap lands its
+  box at the tap point (verified on a 3000×4000 RGB TIFF: box centre matched
+  the tap at (480,840)).
+- Control centre now opens on **Console** instead of Conversion.
+- **AutoStretch is now display-only** (`previewOnlyCommand`): it applies the
+  stretch to a temporary preview snapshot and restores the image immediately.
+- Added a **View mode dropdown** in the bottom panel with Siril's seven
+  display modes (Linear, Log, Sqrt, Squared, Asinh, STF, HistEq). The
+  renderer in `build_preview()` applies the selected transform to preview
+  pixels only; `setDisplayMode()` is a JNI setter for `gui.rendering_mode`.
+- New CLI-backed dialogs wired to the existing menu IDs:
+  - **Cosmetic Correction** (`win.cosmetic-processing`): `find_cosme` +
+    `cosme <list>`, cold/hot sigma and pixel-list fields.
+  - **PCC / Color Calibration** (`win.pcc-processing`,
+    `win.color-calib-processing`): catalog, limiting magnitude, background
+    tolerance.
+  - **SPCC** (`win.spcc-processing`): OSC/mono sensor and filter fields,
+    white reference, magnitude and background tolerance.
+  - **Linear Match** (`win.linearmatch-processing`): reference image and
+    low/high range.
+  - **Astrometry / Plate Solve** (`win.astrometry`): focal length, pixel size
+    and force option for `platesolve`.
+- All builds succeed (`assembleDebug`). On-device verification pending until
+  the device is available again.
+
+## Batch verification and star processing (2026-11-22, late)
+
+Device reconnected; verified in one pass:
+- Console is the default tab; View dropdown shows all 7 modes and Log mode
+  visibly changes the preview.
+- AutoStretch changes only the view: after forcing a refresh from the
+  restored image the preview matched the baseline exactly.
+- Dialogs open correctly (no "not ported"): Cosmetic Correction, PCC, SPCC,
+  Linear Match, Astrometry/Plate Solve, Desaturate Stars, Synthetic Stars,
+  StarNet, Star Recomposition.
+- `find_cosme` completed on the 3000×4000 TIFF ("9 corrected pixels").
+  Found and fixed a UI bug: `find_cosme` corrects the image directly and does
+  not write a .lst file, so the dialog now offers "Detect & correct" and a
+  separate optional "Apply list" action.
+- Desaturate Stars JNI path ran successfully (found 1157 stars).
+- Star recomposition added: simplified native screen-blend of a star-only
+  FITS/TIFF with the loaded image (`recomposeStars` JNI), with a dialog.
+- Linear Match Apply is disabled until a reference image is entered.
+
+## Stretching rework and persistent panels (2026-11-22, final)
+
+- **AutoStretch moved into the View dropdown**: the standalone bottom-toolbar
+  button is gone; the dropdown entry "AutoStretch (STF)" selects Siril's
+  `STF_DISPLAY`. `build_preview()` now computes real MTF parameters with
+  `find_linked_midtones_balance_default()` and applies them to preview pixels
+  only, so autostretch is a genuine view mode.
+- **Histogram Transformation and GHT panels reworked** to follow the desktop
+  design: transfer-curve graph, channel buttons, logarithmic-scale toggle,
+  type/colour-model dropdowns, spin-button + slider rows for every parameter,
+  clip-mode dropdown, preview toggle and Reset/Close/Apply actions.
+- **Apply no longer closes panels**. Added `SirilController.applyAndKeep()` /
+  `commitCurveAndKeep()`: the command is committed once to the image, then a
+  fresh preview session is started so the dialog stays open with live preview
+  until Cancel/X is pressed. Applied to all processing dialogs.
+
+## Device verification of stretching rework (2026-11-22, late)
+
+Batch-tested on the reconnected device (TIFF 3000×4000):
+- No separate AutoStretch button; View dropdown contains "AutoStretch (STF)".
+  Selecting it changed the preview strongly; switching back to Linear restored
+  the baseline exactly (view-only confirmed).
+- Histogram panel: transfer curve + Shadows/Midtones/Highlights spin rows.
+  Changing Midtones to 0.35 and pressing Apply changed the preview and the
+  panel stayed open (Reset/Close/Apply/Cancel visible afterwards).
+- GHT panel: transfer curve, channel buttons, type/colour-model dropdowns,
+  stretch factor row, Reset/Close/Apply/Cancel. Apply changed the preview and
+  the panel stayed open.
+
+## Panels, live histogram, processing overlay and UI cleanup (2026-11-23)
+
+- Stretch panels (Histogram / GHT) now show the RGB histogram on the **left**
+  (real 256-bin data from `getHistogram()`, separate red/green/blue curves)
+  with all parameter sliders on the **right**, so the transfer curve updates
+  live as settings change.
+- **Apply resets the panel**: `applyAndKeep()` now takes an `onComplete`
+  callback; Histogram/GHT restore defaults (sliders, channels, clip mode,
+  method, log scale) after the command finishes while the dialog stays open.
+- **Processing overlay reworked**: translucent dark tint, compact card with
+  the command, indeterminate progress bar and the latest console line, plus
+  Cancel. Cancel stops the process and issues an undo (tracked with a JNI
+  `getUndoEpoch()` counter) so partially applied changes are reverted, while
+  the dialog's settings are left untouched.
+- **Layer tabs hidden by default**; a Preferences dialog (Menu → Preferences)
+  toggles "Show Red / Green / Blue / RGB layer tabs" and persists it.
+- **Sequence bar removed** from above the bottom toolbar.
+- Batch-verified on device: RGB histogram + sliders layout, Apply reset,
+  popup appearance, cancel-with-undo (`Undo: find_cosme ...` in log),
+  preferences toggle and hidden sequence bar.
+
+## Slider, histogram styling, popup tint and Geometry (2026-11-23)
+
+- `CompactSlider` now responds only to dragging the thumb (with 8dp slop);
+  tapping the track is ignored so scrolling a panel cannot change a value.
+- Stretch histogram is now a wide rectangle beside the controls; channel
+  selectors sit below the sliders as coloured circular buttons (R/G/B) like
+  Siril desktop.
+- Processing popup tint changed from black to translucent dark grey
+  (`0xB32C2C2C`).
+- Added a **Geometry Tools** dialog (menu: Processing → Geometry → Geometry
+  Tools...) with rotate 90/180/arbitrary angle, keep-size option, mirrors,
+  crop, binning and resampling. All commands are wired through `controller.run`.
+- Verified on device: track tap leaves slider unchanged, thumb drag changes it;
+  rectangular histogram + R/G/B circles; popup tint; Geometry dialog opens.
+
+## Layout and Geometry fixes (2026-11-23)
+
+- Stretch panels: RGB channel buttons and Preview toggle moved below the
+  histogram (left column); sliders remain on the right. Removed fixed-height
+  containers so the panel height follows its content.
+- Processing popup uses a translucent dark-grey tint (`0x66222222`) drawn as a
+  true overlay on top of the main window with z-order raised.
+- Geometry: fixed the 90° buttons — they were calling non-existent CLI names
+  `rot90`/`rot270`; now use `rotate 90` / `rotate 270` (also fixed the
+  header-menu rotation actions). Angle slider is now 0–360 (Siril's valid
+  range) with live preview via `updatePreviewCommand`. An empty angle skips
+  preview to avoid an engine error.
+- Crop now has a draggable yellow guide rectangle on the preview (drag inside
+  to move, drag outside to draw a new area), aspect-ratio presets
+  (Free/Original/1:1/4:3/3:2/16:9) and an original-ratio lock. Verified on
+  device: crop changed the image from 3000×4000 to 2000×2666.
+
+## Analysis dialogs and CWD picker (2026-11-23)
+
+Filled in more of the previously "not ported" Image Analysis menu items:
+
+- **Evaluate Noise** (`win.evaluate-noise`) — docked dialog running `bgnoise`
+  and showing the captured per-channel noise estimate.
+- **Tilt** (`win.show-tilt`) and **Distortion** (`win.show-disto`) — run
+  `tilt` / `disto` and `tilt clear` / `disto clear`, with the command output
+  shown inline. These are non-scriptable in Siril, so
+  `NativeBridge.runCommandCapture` now clears `com.script` around the call and
+  restores it afterwards.
+- **Dynamic PSF** (`win.dyn-psf`) — cyan draggable ROI on the preview
+  (reusing the crop guide with a configurable `guideColor`), a channel picker
+  and `findstar` / `psf` actions. New JNI `setSelection(x,y,w,h)` sets
+  `com.selection` before fitting; the ROI is clamped to the image.
+- **Change Working Directory** (`win.cwd`) — real SAF `OpenDocumentTree`
+  picker; the tree URI is mapped back to a filesystem path (`primary:…` →
+  `/storage/emulated/0/…`) and a `cd "<path>"` command is issued.
+
+Build succeeds (`assembleDebug`) and the APK was refreshed. On-device
+verification is pending — wireless ADB was offline at the time.
+
+## More dialogs and per-layer preview (2026-11-23, second batch)
+
+- **Live Stacking** (`win.livestacking`) is now a real docked dialog instead
+  of a placeholder. It drives Siril's headless `start_ls` / `livestack` /
+  `stop_ls` CLI: optional dark/flat calibration frames (SAF pickers copied to
+  work via the new `SirilController.importFilesToWork()`), shift-register and
+  32-bit toggles, and a multi-file "Add Frames" action that queues each imported
+  frame. Progress is reported in the Console tab.
+- **ICC Tool** (`win.icc-tool`) — Assign / Convert / Remove using Siril's
+  `icc_assign`, `icc_convert_to` and `icc_remove` commands, with profile and
+  rendering-intent dropdowns.
+- **CCD Inspector** (`win.ccd-inspector`) — runs `bg`, `bgnoise`, `findstar`,
+  `tilt` and `disto` and shows a combined, labelled report inline.
+- **Wavelet Processing** (`win.wavelets-processing`,
+  `win.split-wavelets-processing`) — layer count (clamped to the image's max
+  plan) and Linear/B-Spline type, running `wavelet <n> <type>` so the
+  coefficient files are written for later layer editing.
+- **RGB per-layer previews**: new JNI `setViewLayer(layer)` (0 = composite,
+  1..3 = R/G/B). `build_preview()` now computes the display range from the
+  selected channel and renders it as grayscale. The Red/Green/Blue/RGB tabs
+  (when enabled in Preferences) now call `controller.setViewLayer()` and
+  refresh the preview, so they actually show different data.
+
+All builds succeed (`assembleDebug`) and the APK was refreshed. On-device
+verification is queued — wireless ADB was offline at the time.
+
+## Wavelet layers, sequence export and cut profile (2026-11-23, third batch)
+
+- **Wavelet Processing** upgraded from a simple decomposition runner to proper
+  layer editing: after `wavelet <n> <type>`, one weight slider per layer (0..3)
+  drives `wrecons <c1> … <cn>` with live preview through the existing
+  restore-then-preview mechanism. Apply commits via `applyAndKeep()` so the
+  panel stays open; Cancel calls `finishPreview()`. Layer count is clamped to
+  7 because `wrecons` uses a fixed `float coef[7]` in Siril.
+- **Export Sequence** (File -> Export Sequence…) — new `SequenceExportDialog`
+  plus `SirilController.exportSequenceCsv()`: exports per-frame statistics
+  (`seqstat`) or a FITS keyword (`seqheader … -out=`) to a SAF CSV document.
+- **Cut Profile…** added to the Image Analysis menu. It runs
+  `profile -from=… -to=… -savedat -filename=…`, parses the resulting `.dat`
+  file and renders a Compose line plot with a channel selector.
+- **RGB per-layer previews** now work: `setViewLayer()` JNI + `build_preview()`
+  computes the display range from the selected channel and renders it as
+  grayscale when Red/Green/Blue tabs are enabled in Preferences.
+
+All builds succeed (`assembleDebug`) and the APK was refreshed. On-device
+verification is queued (wireless ADB offline).
+
+## Stretch panel and scroll indicators (2026-11-23, fourth batch)
+
+- Histogram / GHT panels: the histogram side is now fixed (140 dp graph plus
+  channel/toggle controls) while only the slider side scrolls, with a thin
+  scroll indicator at the right edge of the slider column.
+- The transfer curve is drawn with a shared Catmull-Rom spline helper
+  (`Path.smoothThrough` in `Widgets.kt`), so the orange line is smooth in both
+  stretch panels. It recomposes from the live slider state while dragging —
+  verified on device: moving Midtones 0.5000 → 0.1832 immediately bent the
+  curve and changed the preview. The same helper is used by the Curves editor
+  (cubic mode) and the Cut Profile plot for consistency across the app.
+  Fixed an overshoot where the spline flung the curve past the box edges:
+  repeated endpoints are now collapsed and the Catmull-Rom control points are
+  clamped to the point cloud's bounds; the graph canvas is also clipped.
+  Verified on device at both default and Midtones 0.1758.
+- A reusable `ScrollableColumn` / `ScrollIndicator` pair in `Widgets.kt` now
+  gives every scrollable container (dialog bodies, console/log boxes, control
+  centre tabs, preferences, image-information, asinh, file lists and menus) a
+  thin unobstructive scroll-position bar on its right edge, shown only when
+  there is content to scroll.
+
+On-device verification (Poco X5 Pro): Histogram and GHT layouts, live curve,
+scroll indicators and the per-layer previews from the previous batch were all
+confirmed visually. The remaining batch from earlier (PSF result, Cut Profile,
+Wavelet, Sequence Export, Live Stacking, ICC, CWD) is still pending.
+
+## Crop area fix (2026-11-23)
+
+- Found the cause of "crop cuts a different area than the guide rectangle":
+  Siril's `process_crop()` uses `com.selection` whenever it is non-empty and
+  **ignores** the explicit `x y w h` arguments (command.c:2140). A selection
+  left over from Dynamic PSF / seqpsf therefore wins over the guide rectangle.
+  Added JNI `NativeBridge.clearSelection()` and call it in `GeometryDialog`
+  immediately before `crop x y w h` so the drawn rect is always the area used.
+  On-device verification of the actual crop region is still pending (ADB
+  offline again at the time).
+
+## Crop UI redesign and Apply-resets (2026-11-23, fifth batch)
+
+- **Crop guide redesign** (following a Snapseed-style reference): white thin
+  outline, four thick L-shaped corner brackets, four centred rounded side
+  grips, and the darkened region moved outside the crop rectangle. All eight
+  handles plus move/new-drag are hit-tested and resize with clamped minimum.
+  The guide colour for crop is now white (PSF ROI stays cyan).
+- **Geometry panel**: added a draggable straighten dial (`-45°…45°`, drag
+  horizontally) with tick marks and live angle readout, a chip row for aspect
+  presets (Original / 1:1 / 4:3 / 3:2 / 16:9 / Free) and a lock/unlock toggle.
+- ** Apply resets parameters**: every processing dialog's Apply now restores
+  its defaults after the command commits (Saturation, Remove Green, CLAHE,
+  Banding, Unpurple, Rotational Gradient, Denoise, EPF, Deconvolution, Median,
+  Curves, Wavelet, Background Extraction, plus the existing Histogram/GHT).
+  Geometry Apply also clears the crop guide and resets angle/ratio/bin/scale.
+- **Root cause of wrong crop area confirmed**: Siril stores FITS rows
+  bottom-to-top while the preview renderer drew row 0 at the top. The preview
+  was vertically flipped, so a top-based guide mapped to the wrong region.
+  `build_preview()` now flips the sample row (`ry-1-y`); verified the source
+  image and the engine's saved PNG are upright and identical. No coordinate
+  conversion is needed for `crop`, selection or background samples, because
+  Siril's GUI/CLI already uses top-based coordinates internally.
+- Fixed the small "new selection" glitch where a tap-drag created a 16-pixel
+  minimum rectangle; it now starts at 1 pixel.
+
+Build succeeds. On-device verification of the new crop handle design, dial,
+aspect chips and Apply resets is pending (ADB offline again).
+
+## Crop panel compaction and preview colour fix (2026-11-23, sixth batch)
+
+- Removed the redundant angle slider from Crop and geometry; the straighten
+  scale is now a shallow horizontal arc with ticks and an inline angle value.
+  The action row uses compact glyph buttons (⟳ ⟲ 180° ↔ ↕ Lock ✓) instead of
+  wide text buttons, and bin/scale share one tight row — the whole panel is
+  much shorter for phone screens.
+- Crop default is now the **full image** (`x=0 y=0 w=iw h=ih`); nothing is
+  cropped until a side grip or L-corner is dragged. Dragging on empty preview
+  area no longer creates a new selection — only handles resize.
+- Aspect presets keep the selection's area constant (base area captured once)
+  and the rect centred; verified on a 3000×4000 image: 1:1 → 3000×3000,
+  4:3 → 3000×2250, 3:2 → 3000×2000, 16:9 → 3000×1687, with no progressive
+  shrinking when switching repeatedly.
+- Apply now resets parameters in every processing panel (see previous batch).
+- **Preview colour/orientation fixed**: `build_preview()`'s `remap()` divided
+  by the image's own value range a second time, saturating 8-bit data to
+  yellow/white. Display curves now use the full 0..65535 domain. Combined with
+  the earlier row flip, the preview now matches the source image exactly
+  (verified by pixel sampling against the generated coordinate-gradient TIFF).
+
+## Script support: Siril + Python (2026-11-23, seventh batch)
+
+**Siril scripts (.ssf)** were already executable through the Scripts menu and
+`runScript()`. Added a **Script Manager** dialog (Scripts menu → Script Manager…)
+that lists bundled and imported `.ssf`/`.py` files, imports new ones via SAF,
+shows script source and runs them.
+
+**Python scripts** are now implemented with a real bundled CPython runtime:
+- Downloaded Termux `python` / `numpy` packages plus pip pure-Python wheels
+  (`requests`, `packaging`, `idna`, `urllib3`, `certifi`, `charset_normalizer`).
+- `libpython3.14.so`, the tiny Python launcher (as `libpythonlauncher.so`), all
+  77 stdlib extension modules and numpy's 19 compiled modules are packaged in
+  `jniLibs/arm64-v8a` (app data is noexec, so native code must load from there).
+- At first launch `MainActivity` copies the Python stdlib, `sirilpy` package and
+  site-packages into `filesDir/python`, then replaces each copied `.so` with a
+  symlink to its `libpy_*` counterpart in the native-library directory.
+- Siril source patches: `find_venv_python_exe()` honours `SIRIL_PYTHON_EXE`, and
+  the Python IPC socket uses `SIRIL_SHM_DIR`/`TMPDIR` instead of hardcoded
+  `/tmp` which does not exist on Android.
+- New JNI `configurePython()` sets `PYTHONHOME`, `PYTHONPATH`, `VIRTUAL_ENV`,
+  `SIRIL_PYTHON_EXE`, `LD_LIBRARY_PATH`, shm/temp dirs and `com.python_version`;
+  `runPythonScript()` runs `pyscript <file>` through the engine's existing
+  socket/shm IPC. `SirilController.runPython()` exposes it to the UI.
+
+APK is 193.7 MB. Build succeeds. On-device verification of both script types
+is pending (ADB offline).
+
+## Star detection settings and photometry (2026-11-23, eighth batch)
+
+- **Star Detection Settings** dialog (Tools → Image Analysis → Star Detection
+  Settings…): reads/writes `com.pref.starfinder_conf` via new JNI
+  `getStarFinderSettings()` / `setStarFinderSettings()` — profile (Gaussian /
+  Moffat), radius, sigma, roundness, convergence, relax checks, photometry
+  focal length / pixel size / min beta / min-max area / max radius. These
+  settings are used by findstar, PSF, tilt and registration.
+- **Photometry** dialog (Tools → Photometry → Photometry Controls…): sets a
+  small star selection through JNI `setSelection()`, runs `findstar`,
+  `clearstar` and `setmag <magnitude>` with a captured-output log.
+- Build succeeds. On-device verification pending.
+
+## Stretch histogram, transfer curves and mini histogram (2026-11-24)
+
+On-device verification on `final rho.tif` (6016×4016 16-bit RGB):
+
+- **Global live histogram**: `SirilController.histogram` is a Compose state
+  refreshed after every preview update (`beginPreview`, `updateAsinhPreview`,
+  `updateMtfPreview`, `updateGhtPreview`, `updateCurvePreview`,
+  `updatePreviewCommand`, `restorePreview`, `refreshPreview`, `applyAndKeep`).
+  All stretch dialogs now read it, so RGB channels shift live while sliders
+  move, exactly like desktop Siril. Measured on the GHS dialog: dragging the
+  stretch factor moved the plotted red channel mean from x=187 to x=372 while
+  preview brightness went 42→84; dragging SP moved it to x=89 and HP/LP moved
+  it again. Histogram Transformation behaves the same way.
+- **Exact orange transfer curve**: new JNI `ghtCurve()` / `mtfCurve()` sample
+  Siril's own `GHT()`+`GHTsetup()` and `MTF()` functions (129 points); the
+  plot no longer ignores D/B. Verified the curve changes with D, B, SP, LP, HP
+  and with MTF midtones (previously byte-identical before/after a change).
+- **GHS D semantics**: the spin shows the log amount `d`; preview receives
+  `expm1(d)`, while the `ght` CLI receives `d` because `process_ght_args()`
+  applies `expm1` itself (`command.c:2411`). Passing `expm1(d)` to the CLI
+  double-stretched on Apply (preview 84 → result 198); fixed, and verified
+  Apply now keeps 84 with sliders reset to defaults and the panel open.
+- **Apply race guard**: `previewApplying` blocks queued slider previews while
+  a commit and its fresh backup are being made.
+- Every GHS stretch type was exercised: Normal, Inverse, Modified Asinh,
+  Inverse Mod. Asinh and Linear (BP); all five Normal sliders (D, B, SP, LP,
+  HP) plus Linear BP were dragged and each changed the curve, histogram and
+  preview.
+- **Mini histogram** (Preferences → "Show mini histogram over preview"):
+  compact 156×64 dp translucent RGB histogram at the preview's top left,
+  like Lightroom Mobile. Hidden automatically while a stretch panel is open;
+  preference persisted in `siril_prefs` as `show_mini_histogram`. Verified on
+  device (enabled → visible, stretch panel → hidden, disabled → gone).
+
+## Crop handle hit-testing, canvas size and panning (2026-11-24)
+
+- **Root cause of unresponsive crop handles**: the crop `Canvas` applied
+  `graphicsLayer(zoom, pan)` *before* `pointerInput`, so pointer coordinates
+  arrived already transformed and `toImage()` inverted the zoom/pan a second
+  time. The `Image` node used the correct order. Moved `pointerInput` before
+  `graphicsLayer` on the crop overlay, matching the image and background-sample
+  geometry. Verified on device in portrait **and** landscape: dragging the
+  south handle changed the crop 4016→2706 px, the north handle moved `y0` to
+  836, and a landscape drag changed height 2706→1942 px.
+- **Preview canvas shrunk**: `ImageCanvas` now has 12 dp horizontal / 8 dp
+  vertical padding around the whole preview pane before `clipToBounds()`, so
+  the image and every overlay stay clear of the docked panels.
+- **Two-finger-only panning**: single-finger drags no longer move the image
+  (verified: 0 changed pixels in the preview before/after a one-finger drag).
+  Pinch/two-finger pan/zoom is unchanged.
+
+## BP shift / Linear stretch fix (2026-11-24)
+
+- Console log showed `Running command: linstretch` followed by
+  `ERROR: invalid arguments (code 32)`. `process_ght_args()` rejects
+  `-independent` / `-human` / `-even` for `STRETCH_LINEAR` (it only accepts
+  `-BP`, `-sat`, `-clipmode`, channels, `-prefix`). The GHS dialog was always
+  appending `-independent`; colour-model flags are now only emitted for the
+  four hyperbolic/asinh methods. Also fixed the "No Clipping" clip mode: the
+  CLI does not understand `noclip`, so it now maps to `clip` (and the preview
+  receives the matching numeric mode).
+- The method is now labelled **"Linear stretch (BP shift)"**, matching Siril's
+  desktop combo, and the unused Stretch factor slider is hidden in that mode
+  so only Black point (BP) is shown, like the desktop panel.
+- Verified on device: BP slider drags move the orange curve to the new black
+  point and the RGB histogram collapses to bin 0 accordingly; Apply now
+  succeeds with no console error and the committed image matches the preview
+  (preview mean 5.9 → result mean 5.9). "No Clipping" + Apply also succeeds.
+
+## BGE panel, popup, view logging and STF preview (2026-11-24)
+
+- **BGE Compute now shows the processing popup**: `SirilController.runPreviewWithPopup()`
+  drives `busy`/`currentCommand` around a preview command; `BackgroundExtractionDialog`
+  uses it for Compute, and `applyAndKeep()` also sets the popup state so every
+  Apply shows progress. Verified on device: popup showed
+  "Applying: Background Extraction: subsky -rbf …" with live log + Cancel.
+- **Popup tint**: scrim lowered to `0x33222222` and the card is translucent
+  `0xAA1B1B1B` with zero elevation, so the main window remains visible behind.
+- **View mode logging**: changing the preview mode now appends
+  `Display mode: <name>` to the console, like the desktop.
+- **STF shadow fix**: `build_preview()` evaluated the MTF balance on the
+  min/max-rescaled preview value; desktop Siril evaluates it on the absolute
+  normalised pixel value. STF now uses the raw sample, so AutoStretch view mode
+  no longer crushes shadows after background extraction changed the value range.
+- **BGE panel compacted**: parameters are single-line rows (label / stepper /
+  slider / value), sample tools are one compact row, and all controls fit the
+  docked pane without scrolling. Button labels/padding adjusted.
+
+## Final BGE/popup verification (2026-11-24)
+
+- BGE Compute button now shows an inline spinner + "Computing background" and
+  no popup; after a settings change the label becomes "Recompute". Apply uses
+  the global popup (confirmed dialog content stays visible behind it). The
+  popup card is opaque, only the outside scrim is semi-transparent (`0x44222222`).
+- Fixed popup placement: it was a child of the weighted `Column`, so its
+  `fillMaxSize()` collapsed the main UI during processing; it is now a direct
+  child of the outer `Box` overlay.
+- Mini histogram background is more transparent (`0x55000000`) and is composed
+  last in the preview, so sample boxes / crop handles never draw over it.
+- Console now logs `Display mode: AutoStretch (STF)` on view-mode changes.
+- Verified on device after Apply BGE + View → AutoStretch: shadow/dust detail
+  is preserved (previously crushed), with the console log line present.
+
+## AutoStretch button and popup tint (2026-11-24)
+
+- **Histogram Transformation AutoStretch gear**: added a gear button above the
+  Shadows/Midtones/Highlights controls, matching Siril desktop. New JNI
+  `autostretchParams()` calls `find_linked_midtones_balance_default()` on the
+  preview backup (the untouched image), so the sliders, transfer curve and
+  histogram jump to the auto-stretch values. Applying then runs
+  `mtf <shadows> <midtones> <highlights>` on the real image. Verified on device:
+  gear set 0 → 0.247810 shadows, 0.5 → 0.261550 midtones; Apply logged those
+  exact values.
+- **Popup scrim darkened** to `0x99222222` so the card stands out while the
+  main window remains visible behind; the card itself is opaque.
+- Verified popup during a console `subsky` run: main screen visible through the
+  dark tint, opaque card with progress and Cancel.
+
+## Full script support additions (2026-11-24)
+
+- `.py` scripts now appear in the **Scripts** menu alongside `.ssf` and run
+  through `pyscript`. Siril scripts are run with `runSirilScript()` (Siril's
+  script executor has no argv support); Python scripts use
+  `runPython(path, args)` which runs `pyscript "<path>" <args>` through the
+  normal command path, so the global popup, console log, undo and preview
+  refresh all work.
+- Script Manager has an **Arguments** field for Python scripts.
+- Built Python runtime: CPython 3.14 + sirilpy + numpy + requests/packaging in
+  `python-stdlib` / `python-site` assets and `libpy_*` native libs; stdlib/extension
+  symlinks are created in `filesDir/python` on first launch. Siril source was
+  patched for `SIRIL_PYTHON_EXE` and a writable socket dir (`SIRIL_SHM_DIR`).
+- Device verification of Python execution remains pending (device offline).
+
+## Full Python runtime verified on device (2026-11-24)
+
+After reconnecting, the Python runtime was debugged end-to-end and is now
+fully working:
+
+- **Native libs extracted**: `useLegacyPackaging = true` plus
+  `android:extractNativeLibs="true"`; `libpythonlauncher.so` and 94 `libpy_*`
+  modules are real executable files in `nativeLibraryDir`.
+- **Python stdlib and site-packages shipped as ZIP assets** (`python-stdlib.zip`,
+  `python-site.zip`) and expanded at startup. AAPT2 silently dropped every
+  asset directory beginning with `_` (numpy `_core`, `_utils`, zipfile `_path`,
+  etc.), which broke imports.
+- **Termux libc++ swapped in** (`libc++_shared.so` from `libc++_30`): NDK's
+  version lacked `_ZNSt6__ndk113__hash_memoryEPKvm` needed by numpy's
+  `_multiarray_umath`.
+- **Versioned SONAME aliases** in `filesDir/pylibs` (libz.so.1 → Termux zlib,
+  libcrypto.so.3, libexpat.so.1, liblzma.so.5, libssl.so.3, libzstd.so.1,
+  libbz2.so.1.0, libncursesw.so.6, libreadline.so.8) exposed via
+  `LD_LIBRARY_PATH` so C extensions dlopen correctly.
+- **Shared memory**: bundled sirilpy's `shm.py` replaced with a file-backed
+  mmap implementation using the same `$SIRIL_SHM_DIR/siril-shm-<name>` naming
+  as the native `shm_open()` shim; `multiprocessing.shared_memory` cannot see
+  Android's /dev/shm.
+- Extension symlinks are rebuilt on every install (marker `.python_v8`) since
+  `nativeLibraryDir` changes each time.
+
+Verified on device with `pyscript`:
+- `from sirilpy import SirilInterface`, `siril.connect()`, `siril.log()`,
+  numpy 2.5.5, requests + packaging all work.
+- `siril.get_image()` returns an `FFit`; `.data` gives a real numpy ndarray
+  with the image pixels (256×256, min 0.0 / max 0.995).
+- `siril.set_image_pixeldata()` inside `with siril.image_lock():` writes back
+  to the loaded image (mean 0.8245 → 0.5000).
+- Siril `.ssf` scripts still work (`requires`/`load`/`pyscript`/`stat`).
+
+APK refreshed in `/sdcard/Download/SirilAndroid-debug.apk` (126 MB).
+
+## Custom / third-party script support (2026-11-25)
+
+- Script Manager now has **Folder** (SAF tree) to import a whole custom script
+  directory, preserving relative paths, and **Modules** (SAF multi-file) to
+  install third-party `.py` modules and `.whl` wheels into
+  `filesDir/python-user`, which precedes bundled packages on `PYTHONPATH`.
+- New JNI `setScriptPaths()` registers `filesDir/scripts` and the work dir with
+  Siril's script search path, so bare names work for `script`/`pyscript`.
+- Fixed the bundled `charset_normalizer` package layout: the sdist shipped its
+  package under `src/charset_normalizer`, so requests warned that no character
+  detection dependency was available. `python-site.zip` now has the correct
+  flat layout (`api.py`, `md.py`, …).
+- Python setup marker bumped to `.python_v9` so the corrected site-packages
+  are re-extracted.
+- **Verified on device (2026-11-26)**: `pyscript test_full.py` logs
+  "numpy 2.5.5 / requests/packaging OK" with no charset warning; bare-name
+  `pyscript test_custom.py` resolves via the new script path and imports a
+  third-party module from `filesDir/python-user`; `pyscript test_args.py hello
+  world` passes `sys.argv[1:]` correctly.
+- APK refreshed in `/sdcard/Download/SirilAndroid-debug.apk` (136 MB).
+
+## Script menus and repository (2026-11-26)
+
+- **Scripts menu** now has two sub-pages: "Siril Scripts (n)" and "Python
+  Scripts (n)", each with a back row to the main page (Script Manager, Folder,
+  Modules, Get scripts). Test scripts were removed from the device
+  (`files/scripts`, `files/work`, `/data/local/tmp`).
+- **Get scripts…** in Script Manager downloads GitLab's
+  `free-astro/siril-scripts` repository ZIP (the same repo the desktop clones;
+  libgit2 is disabled in this build) and extracts `.ssf`/`.py` files into
+  `filesDir/scripts`. Needs the new INTERNET permission. Uses the global
+  processing popup while downloading.
+
+## Script repository browser (2026-11-26)
+
+- "Get Scripts…" in the Scripts menu opens **Preferences docked in the panel**
+  (no floating window), focused on the Scripts Repository section.
+- Repository is listed from GitLab's tree API (110 scripts) with search and
+  checkboxes; only selected scripts are downloaded via the raw file URL,
+  preserving their repository folder. No bulk ZIP download.
+- Script discovery is recursive, so menu counts reflect nested folders
+  (verified 23 Siril / 93 Python after import).
+- Scripts submenus now have one page per folder (RC-Astro, VeraLux, SyQon, …)
+  with working back rows, grouping scripts by developer like desktop Siril.
+- The Scripts Preferences page uses a compact layout (search field + results
+  only) so the search bar and results stay visible when the soft keyboard is open.
+- APK refreshed in `/sdcard/Download/SirilAndroid-debug.apk` (136 MB).
+
+## Script GUI limitation and UI fixes (2026-11-26)
+
+- Verified top menus now open left-aligned regardless of which header icon is
+  tapped; sub-page entries are recreated per page so a parent-item ripple does
+  not carry over to the first submenu item.
+- Scripts Preferences compact layout keeps the search field and results visible;
+  the panel takes 88% of the split while the soft keyboard is visible
+  (`ImeState` tracked from window insets).
+- Rebuilt Python extension symlinks on every launch (stale links after installs
+  broke numpy / `_posixsubprocess`), matching on filename rather than `isFile`.
+- **VeraLux_HyperMetric_Stretch.py test**: script imports sirilpy correctly now,
+  but calls `s.ensure_installed("PyQt6", "numpy")`. PyQt6 has no Android wheel
+  and pip is not bundled, so this third-party script cannot run as-is. Its GUI
+  is a Qt desktop window; translating it to a docked Compose panel would
+  require a dedicated GUI bridge or a rewrite of the script.
+
+## Not done yet
+
+- Python scripting implementation is in place (see the script-support section);
+  only on-device verification remains. The earlier blocker (noexec app data)
+  was solved by keeping all native code in the APK native-library directory and
+  symlinking the stdlib's extension modules to it.
+- x86_64 ABI: package index already downloaded
+  (`E:\sirildeps\termux-Packages-x86_64.txt`), dependency set not built.
+- Video (FFMS2/FFMPEG) and libgit2 support remain disabled.
+- GUI is functional but still far from Siril's full panel/dialog layout.
+- Memory budget: large stacking runs may need tuning of `com.max_thread`
+  and available-memory checks for 8 GB devices.
+
+## Useful commands
+
+APK build:
+```powershell
+$env:JAVA_HOME="C:\Users\Minhaz\Android\jdk-17.0.21+9"
+$env:ANDROID_HOME="C:\Users\Minhaz\AppData\Local\Android\Sdk"
+& "C:\Users\Minhaz\Android\gradle\gradle-8.9\bin\gradle.bat" -p "E:\Siril Android Port\android" assembleDebug --no-daemon
+```
+
+Standalone native build:
+```powershell
+& "C:\Users\Minhaz\AppData\Local\Android\Sdk\cmake\3.22.1\bin\ninja.exe" -C "E:\sirildeps\build-siril" -k 0
+```
+
+Reconnect device (wireless debugging): `adb pair <ip:port>` with the code,
+then `adb connect <ip:port>`; the mDNS serial in `adb devices` also works.
+
+## 2026-12-11 — script environment sweep
+
+Full corpus (95 Python scripts from free-astro/siril-scripts) is now measured
+on-device instead of script-by-script guesswork. See `SCRIPT_COMPAT.md`.
+
+Environment fixes landed this session:
+
+- `tools/patch_sonames.py`: rewrites versioned `DT_NEEDED` entries in the
+  bundled Termux extensions (14 edges). This is what made `ssl`, `_hashlib`,
+  pip and HTTPS requests work; `pip install pytz tifffile` verified on device.
+- `assets/pyqt6-shim/PyQt6/_compat.py`: the 81 PyQt6 names imported by
+  scripts (`QSize`, `QFormLayout`, `QTreeWidget`, `QDialogButtonBox`,
+  `QImageReader.setAllocationLimit`, ...), plus `_EnumVal` so nested enum
+  lookups never raise. `tools/test_shim.py` checks the whole surface on host.
+- `assets/python-extra.zip` + `.python_extra_v2` marker: pure-python
+  packages seeded into `filesDir/python-user` (tifffile + `tiffile` alias +
+  `imsave`, pytz, platformdirs, appdirs, tzlocal, send2trash, exifread,
+  largestinteriorrectangle, imageio). Built by
+  `tools/build_python_extra.py` from `deps/pure-wheels`.
+- `sirilpy/utility.py`: `_install_package` fails immediately on Android for
+  dependencies with no Android build (astropy, scipy, cv2, matplotlib,
+  pillow, onnx, ...), with an explanatory message instead of a pip traceback.
+- `QFileDialog` is now real: the shim blocks and asks the host, Compose shows
+  a filesystem picker (`ui/QtFilePicker.kt`), and the result is returned as a
+  real path. Requests `MANAGE_EXTERNAL_STORAGE` once so scripts can open
+  sequences outside the sandbox. Not yet re-tested on device.
+
+Result: 35 of 95 scripts import cleanly on device (was 0 before pip/TLS, 27
+before the extras bundle). Remaining 60 need astropy (45), scipy (20), cv2
+(15), matplotlib (15), pillow (10) etc.; only scipy/pandas/pillow/psutil/torch
+exist as Termux packages, so a Termux-based bundle is the next possible win
+(+4-6 scripts, ~40 MB).
+
+Markers: `.python_v30` (stdlib/shim/sirilpy extraction), `.python_extra_v2`
+(pure-python extras). Bump both when changing those assets.
+
+## 2026-12-13 - PyQt6 runtime fixes and real script previews
+
+Marker is now `.python_v32` (the PyQt6 shim ships inside the extraction block).
+
+Shim fixes that unblocked real script GUIs:
+
+- `QImage(buffer, w, h, bytesPerLine, format)` is parsed as a buffer now; it
+  used to treat the memoryview as the width (NarrowbandNormalization crashed
+  with `memoryview * float`). `QPixmap` gained `fill`, `size`, `rect`,
+  `toImage`, `copy`, `scaled`, `devicePixelRatio`, `loadFromData`.
+- `QWidget.resize`/`setFixedSize` accept `QSize`; `QPainter` and
+  `QPainterPath` no longer raise on transform/paint helpers (they are silent
+  no-ops because `paintEvent` is not replayed). Unknown instance methods on
+  `QObject`/`QApplication` resolve to `_NoOp` (falsy), so optional Qt calls
+  cannot kill a script.
+- Flat Qt5 enum spellings are aliased (`Qt.AlignCenter`, `Qt.KeepAspectRatio`,
+  `QImage.Format_RGB888`, `QFrame.HLine`) while nested PyQt6 enums stay.
+- `QLabel.setText`/`setHtml`/`QGroupBox.setTitle` strip HTML to plain text
+  and decode entities; VeraLux_Starting_Point no longer shows markup.
+- `QStyleFactory.keys()/styles()` added (CosmicClarity_Denoise).
+- `QLayout.addWidget(..., stretch=)` accepts keyword arguments and
+  `insertWidget` exists.
+
+Live preview images from scripts are now rendered:
+
+- `_qimage_to_png()` converts the raw `QImage` buffer (RGB888, RGBA8888,
+  ARGB32, Grayscale8/16) to a downscaled PNG written into `SIRIL_SHM_DIR`,
+  and the widget props carry `pixmapPath` + `pixmapRevision`. This avoids
+  pushing megabytes of base64 through the line-based JSON socket.
+- `QLabel.setPixmap` and `QGraphicsPixmapItem.setPixmap` (forwarded to the
+  owning `QGraphicsView`) publish that path; `QtGuiRenderer.kt` decodes it
+  with `BitmapFactory` and draws it with `ContentScale.Fit` (max 300 dp).
+
+Verified GUIs after the fixes: VeraLux_Starting_Point, Statistical_Stretch,
+NarrowbandNormalization, AutoStretch_Preview, CosmicClarity_Denoise.
+Remaining failures in that batch are dependency-level only (astropy, cv2,
+matplotlib, scipy/numba) and hit the fail-fast message added in `sirilpy`.

@@ -1,0 +1,662 @@
+{
+  "recent_menu_button": {
+    "label": "Open recent images (only FITS and SER files)",
+    "id": "recent_menu",
+    "pages": {},
+    "order": []
+  },
+  "header_processing_button": {
+    "label": "Menu of the image processing tools. It contains all suitable functions for image enhancement.",
+    "id": "processing_menu",
+    "pages": {
+      "main": [
+        {
+          "type": "item",
+          "label": "Stretches",
+          "id": "proc_stretches",
+          "page": "menu_stretches"
+        },
+        {
+          "type": "separator"
+        },
+        {
+          "type": "item",
+          "label": "Color Calibration",
+          "id": "proc_cc",
+          "page": "menu_cc"
+        },
+        {
+          "type": "item",
+          "label": "Color Saturation...",
+          "id": "proc_satu",
+          "action": "win.saturation-processing"
+        },
+        {
+          "type": "item",
+          "label": "Remove Green Noise...",
+          "id": "proc_scnr",
+          "action": "win.remove-green-processing"
+        },
+        {
+          "type": "item",
+          "label": "Negative Transformation",
+          "id": "proc_negative",
+          "action": "win.negative-processing"
+        },
+        {
+          "type": "separator"
+        },
+        {
+          "type": "item",
+          "label": "Filters",
+          "id": "proc_filters",
+          "page": "menu_filters"
+        },
+        {
+          "type": "separator"
+        },
+        {
+          "type": "item",
+          "label": "Star Processing",
+          "id": "proc_star_proc",
+          "page": "menu_star"
+        },
+        {
+          "type": "separator"
+        },
+        {
+          "type": "item",
+          "label": "Geometry",
+          "id": "proc_geometry",
+          "page": "geometry_menu"
+        },
+        {
+          "type": "separator"
+        },
+        {
+          "type": "item",
+          "label": "Background Extraction...",
+          "id": "proc_background",
+          "action": "win.background-extr-processing"
+        },
+        {
+          "type": "item",
+          "label": "Channel Extraction",
+          "id": "proc_extraction",
+          "page": "extract_menu"
+        },
+        {
+          "type": "item",
+          "label": "Linear Match...",
+          "id": "proc_lmatch",
+          "action": "win.linearmatch-processing"
+        },
+        {
+          "type": "separator"
+        },
+        {
+          "type": "item",
+          "label": "Composition",
+          "id": "proc_composition",
+          "page": "composition_menu"
+        },
+        {
+          "type": "item",
+          "label": "Pixel Math...",
+          "id": "proc_pixelmath",
+          "action": "win.pixel-math"
+        }
+      ],
+      "menu_stretches": [
+        {
+          "type": "item",
+          "label": "Stretches Processing",
+          "id": "back_to_stretches",
+          "page": "main"
+        },
+        {
+          "type": "item",
+          "label": "Asinh Transformation...",
+          "id": "proc_asinh",
+          "action": "win.asinh-processing"
+        },
+        {
+          "type": "item",
+          "label": "Curves Transformation...",
+          "id": "proc_curves",
+          "action": "win.curves-processing"
+        },
+        {
+          "type": "item",
+          "label": "Histogram Transformation...",
+          "id": "proc_histo",
+          "action": "win.histo-processing"
+        },
+        {
+          "type": "item",
+          "label": "Generalised Hyperbolic Stretch Transformations...",
+          "id": "proc_payne",
+          "action": "win.payne-processing"
+        }
+      ],
+      "menu_cc": [
+        {
+          "type": "item",
+          "label": "Color Calibration",
+          "id": "back_to_cc",
+          "page": "main"
+        },
+        {
+          "type": "item",
+          "label": "Color Calibration...",
+          "id": "proc_cc_man",
+          "action": "win.color-calib-processing"
+        },
+        {
+          "type": "item",
+          "label": "Photometric Color Calibration...",
+          "id": "proc_pcc",
+          "action": "win.pcc-processing"
+        },
+        {
+          "type": "item",
+          "label": "Spectrophotometric Color Calibration...",
+          "id": "proc_spcc",
+          "action": "win.spcc-processing"
+        }
+      ],
+      "composition_menu": [
+        {
+          "type": "item",
+          "label": "Composition",
+          "id": "back_to_composition",
+          "page": "main"
+        },
+        {
+          "type": "item",
+          "label": "RGB Compositing...",
+          "id": "proc_rgbcomp",
+          "action": "win.rgb-compositing-processing"
+        },
+        {
+          "type": "item",
+          "label": "Merge CFA Channels...",
+          "id": "proc_extract_merge_cfa",
+          "action": "win.merge-cfa-processing"
+        }
+      ],
+      "extract_menu": [
+        {
+          "type": "item",
+          "label": "Channel Extraction",
+          "id": "back_to_extract",
+          "page": "main"
+        },
+        {
+          "type": "item",
+          "label": "Split Channels...",
+          "id": "proc_extract_split",
+          "action": "win.split-channel-processing"
+        },
+        {
+          "type": "item",
+          "label": "Split CFA Channels...",
+          "id": "proc_extract_split_cfa",
+          "action": "win.split-cfa-processing"
+        },
+        {
+          "type": "item",
+          "label": "Wavelet Layers...",
+          "id": "proc_extract_wavelets",
+          "action": "win.split-wavelets-processing"
+        }
+      ],
+      "menu_star": [
+        {
+          "type": "item",
+          "label": "Star Processing",
+          "id": "back_to_star",
+          "page": "main"
+        },
+        {
+          "type": "item",
+          "label": "StarNet Star Removal...",
+          "id": "proc_extract_starnet",
+          "action": "win.starnet-processing"
+        },
+        {
+          "type": "item",
+          "label": "Star Recomposition...",
+          "id": "proc_star_recomp",
+          "action": "win.star-remix-processing"
+        },
+        {
+          "type": "item",
+          "label": "Desaturate Stars",
+          "id": "proc_star_desaturate",
+          "action": "win.star-desaturate"
+        },
+        {
+          "type": "item",
+          "label": "Full Resynthesis",
+          "id": "proc_star_synthetic",
+          "action": "win.star-synthetic"
+        }
+      ],
+      "menu_filters": [
+        {
+          "type": "item",
+          "label": "Filters Processing",
+          "id": "back_to_filters",
+          "page": "main"
+        },
+        {
+          "type": "item",
+          "label": "À trous Wavelets Transform...",
+          "id": "proc_wavelets",
+          "action": "win.wavelets-processing"
+        },
+        {
+          "type": "item",
+          "label": "Banding Reduction...",
+          "id": "proc_banding",
+          "action": "win.fix-banding-processing"
+        },
+        {
+          "type": "item",
+          "label": "Contrast-Limited Adaptive Histogram Equalization...",
+          "id": "proc_clahe",
+          "action": "win.clahe-processing"
+        },
+        {
+          "type": "item",
+          "label": "Cosmetic Correction...",
+          "id": "proc_cosme",
+          "action": "win.cosmetic-processing"
+        },
+        {
+          "type": "item",
+          "label": "Deconvolution...",
+          "id": "proc_deconv",
+          "action": "win.deconvolution-processing"
+        },
+        {
+          "type": "item",
+          "label": "Edge Preserving Filters...",
+          "id": "proc_epf",
+          "action": "win.epf-processing"
+        },
+        {
+          "type": "item",
+          "label": "Fourier Transform...",
+          "id": "proc_fft",
+          "action": "win.fft-processing"
+        },
+        {
+          "type": "item",
+          "label": "Median Filter...",
+          "id": "proc_median",
+          "action": "win.medianfilter-processing"
+        },
+        {
+          "type": "item",
+          "label": "Noise Reduction...",
+          "id": "proc_denoise",
+          "action": "win.denoise-processing"
+        },
+        {
+          "type": "item",
+          "label": "Rotational Gradient...",
+          "id": "proc_rgradient",
+          "action": "win.rgradient-processing"
+        },
+        {
+          "type": "item",
+          "label": "Unpurple Filter...",
+          "id": "proc_unpurple",
+          "action": "win.unpurple-processing"
+        }
+      ],
+      "geometry_menu": [
+        {
+          "type": "item",
+          "label": "Geometry",
+          "id": "back_to_geometry",
+          "page": "main"
+        },
+        {
+          "type": "item",
+          "label": "Geometry Tools...",
+          "id": "proc_geo_tools",
+          "action": "win.geometry-tools"
+        },
+        {
+          "type": "item",
+          "label": "Rotate 90 degrees, clockwise",
+          "id": "proc_geo_rot90",
+          "action": "win.rotation90-processing"
+        },
+        {
+          "type": "item",
+          "label": "Rotate 90 degrees, counter-clockwise",
+          "id": "proc_geo_rot270",
+          "action": "win.rotation270-processing"
+        },
+        {
+          "type": "item",
+          "label": "Rotate&Crop",
+          "id": "proc_geo_rotation",
+          "action": "win.rotation-processing"
+        },
+        {
+          "type": "separator"
+        },
+        {
+          "type": "item",
+          "label": "Horizontal Mirror",
+          "id": "proc_geo_mirrorx",
+          "action": "win.mirrorx-processing"
+        },
+        {
+          "type": "item",
+          "label": "Vertical Mirror",
+          "id": "proc_geo_mirrory",
+          "action": "win.mirrory-processing"
+        },
+        {
+          "type": "separator"
+        },
+        {
+          "type": "item",
+          "label": "Binning...",
+          "id": "proc_geo_binning",
+          "action": "win.binning-processing"
+        },
+        {
+          "type": "item",
+          "label": "Resample...",
+          "id": "proc_geo_resample",
+          "action": "win.resample-processing"
+        }
+      ]
+    },
+    "order": [
+      "main",
+      "menu_stretches",
+      "menu_cc",
+      "composition_menu",
+      "extract_menu",
+      "menu_star",
+      "menu_filters",
+      "geometry_menu"
+    ]
+  },
+  "header_tools_button": {
+    "label": "Siril tools menu. It contains all the functions required for image analysis.",
+    "id": "tools_menu",
+    "pages": {
+      "menu_image_astrometry": [
+        {
+          "type": "item",
+          "label": "Astrometry",
+          "id": "",
+          "page": "main"
+        },
+        {
+          "type": "item",
+          "label": "Image Plate Solver...",
+          "id": "info_menu_astrometry",
+          "action": "win.astrometry"
+        },
+        {
+          "type": "item",
+          "label": "Annotate...",
+          "id": "info_menu_annotate",
+          "action": "win.annotate-dialog"
+        }
+      ],
+      "menu_image_analysis": [
+        {
+          "type": "item",
+          "label": "Image Analysis",
+          "id": "",
+          "page": "main"
+        },
+        {
+          "type": "item",
+          "label": "Statistics...",
+          "id": "info_menu_statistics",
+          "action": "win.statistics"
+        },
+        {
+          "type": "item",
+          "label": "Noise Estimation",
+          "id": "info_menu_noise_estimation",
+          "action": "win.evaluate-noise"
+        },
+        {
+          "type": "item",
+          "label": "Aberration Inspector",
+          "id": "info_menu_ccd_inspector",
+          "action": "win.ccd-inspector"
+        },
+        {
+          "type": "item",
+          "label": "Show Tilt",
+          "id": "info_menu_tilt",
+          "action": "win.show-tilt"
+        },
+        {
+          "type": "item",
+          "label": "Show Distortions",
+          "id": "info_menu_disto",
+          "action": "win.show-disto"
+        },
+        {
+          "type": "separator"
+        },
+        {
+          "type": "item",
+          "label": "Dynamic PSF...",
+          "id": "info_menu_dynamic_psf",
+          "action": "win.dyn-psf"
+        },
+        {
+          "type": "item",
+          "label": "Cut Profile...",
+          "id": "info_menu_cut_profile",
+          "action": "win.cut-profile"
+        },
+        {
+          "type": "item",
+          "label": "Star Detection Settings...",
+          "id": "info_menu_starfinder",
+          "action": "win.star-detection-settings"
+        }
+      ],
+      "menu_image_photometry": [
+        {
+          "type": "item",
+          "label": "Photometry",
+          "id": "",
+          "page": "main"
+        },
+        {
+          "type": "item",
+          "label": "Photometry Controls...",
+          "id": "info_menu_photometry",
+          "action": "win.photometry-controls"
+        },
+        {
+          "type": "item",
+          "label": "Create Comparison Stars File ...",
+          "id": "comp_stars_button",
+          "action": "win.compstars"
+        },
+        {
+          "type": "item",
+          "label": "Automated Light Curve...",
+          "id": "nina_button",
+          "action": "win.nina_light_curve"
+        },
+        {
+          "type": "item",
+          "label": "Create Output",
+          "id": "proc_photometry_output",
+          "page": "menu_photometry_output"
+        }
+      ],
+      "menu_photometry_output": [
+        {
+          "type": "item",
+          "label": "Photometry",
+          "id": "",
+          "page": "menu_image_photometry"
+        },
+        {
+          "type": "item",
+          "label": "Light Curve (ETD format)",
+          "id": "varCurvePhotometry",
+          "handler": "on_varCurvePhotometry_clicked"
+        },
+        {
+          "type": "item",
+          "label": "AAVSO file format",
+          "id": "exportAAVSO_button",
+          "handler": "on_exportAAVSO_button_clicked"
+        }
+      ],
+      "main": [
+        {
+          "type": "item",
+          "label": "Image Analysis",
+          "id": "proc_image_analysis",
+          "page": "menu_image_analysis"
+        },
+        {
+          "type": "item",
+          "label": "Astrometry",
+          "id": "proc_image_astrometry",
+          "page": "menu_image_astrometry"
+        },
+        {
+          "type": "item",
+          "label": "Photometry",
+          "id": "proc_image_photometry",
+          "page": "menu_image_photometry"
+        },
+        {
+          "type": "separator"
+        },
+        {
+          "type": "item",
+          "label": "Color Management...",
+          "id": "info_menu_icc",
+          "action": "win.icc-tool"
+        },
+        {
+          "type": "item",
+          "label": "Color Conversion Matrix...",
+          "id": "proc_ccm",
+          "action": "win.ccm-processing"
+        },
+        {
+          "type": "item",
+          "label": "FITS Header...",
+          "id": "info_menu_headers",
+          "action": "win.fits-header"
+        },
+        {
+          "type": "item",
+          "label": "Image Information...",
+          "id": "info_menu_informations",
+          "action": "win.image-information"
+        }
+      ]
+    },
+    "order": [
+      "menu_image_astrometry",
+      "menu_image_analysis",
+      "menu_image_photometry",
+      "menu_photometry_output",
+      "main"
+    ]
+  },
+  "header_scripts_button": {
+    "label": "Menu of the script files. This menu appears only when the script paths defined in the preferences are set to the existing script folders.",
+    "id": "script_button_box",
+    "pages": {
+      "main": []
+    },
+    "order": [
+      "main",
+      "main"
+    ]
+  },
+  "hamburger-menu": {
+    "label": "hamburger-menu",
+    "id": "main_menu",
+    "pages": {
+      "main": [
+        {
+          "type": "item",
+          "label": "Preferences",
+          "id": "main_menu_preferences",
+          "action": "app.preferences"
+        },
+        {
+          "type": "separator"
+        },
+        {
+          "type": "item",
+          "label": "Siril Manual",
+          "id": "main_menu_doc",
+          "action": "win.documentation"
+        },
+        {
+          "type": "item",
+          "label": "Check For Updates",
+          "id": "main_menu_updates",
+          "action": "win.updates"
+        },
+        {
+          "type": "item",
+          "label": "Keyboard Shortcuts",
+          "id": "main_menu_shortcuts",
+          "action": "win.shortcuts"
+        },
+        {
+          "type": "item",
+          "label": "About Siril",
+          "id": "main_menu_about",
+          "action": "app.about"
+        }
+      ]
+    },
+    "order": [
+      "main"
+    ]
+  },
+  "header_precision_button": {
+    "label": "Bit-depth select button",
+    "id": "precision_menu",
+    "pages": {
+      "main": []
+    },
+    "order": [
+      "main",
+      "main"
+    ]
+  },
+  "header_snapshot_button": {
+    "label": "Take a snapshot of your displayed image.",
+    "id": "snapshot_menu",
+    "pages": {
+      "main": []
+    },
+    "order": [
+      "main",
+      "main"
+    ]
+  }
+}

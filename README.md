@@ -1,0 +1,143 @@
+# Siril for Android
+
+A native Android port of [Siril](https://siril.org) 1.4.5, the open-source
+astronomical image processor. The app runs the real Siril engine headlessly
+through JNI and drives it from a Jetpack Compose interface designed for phones
+in portrait and landscape.
+
+This is a work-in-progress port, not a wrapper or a remote desktop: Siril's
+C sources are compiled for `arm64-v8a`, and the UI talks to the engine through
+a small JNI bridge.
+
+> **License:** GPLv3. See [LICENSE.md](LICENSE.md). Siril itself is Copyright
+> the Siril development team.
+
+## Status
+
+The app builds, installs and runs on Android 10+ phones (arm64-v8a). The
+engine, the native UI, Siril `.ssf` scripting and Python scripting are all
+functional. Remaining work is concentrated in third-party Python package
+availability and some desktop-only GUI tools (see [Known limitations](#known-limitations)).
+
+### Works today
+
+- Siril 1.4.5 engine built from source (GUI sources replaced by headless
+  stubs), driven via `processcommand` / `execute_script`.
+- Image I/O and conversion (FITS, TIFF, PNG, JPEG), sequences, registration,
+  stacking, save-as, undo/redo.
+- Native Compose UI: image preview with fit/pan/zoom, double-tap to fit,
+  crop handles, histograms, stretch tools, background extraction, star tools,
+  preferences and menus.
+- Docked dialogs in both orientations: processing dialogs dock right in
+  landscape and to the bottom in portrait; live previews stay open while
+  sliders move.
+- Siril scripting: bundled `.ssf` scripts plus user scripts discovered from
+  the scripts directory, with a script browser and downloader.
+- Python 3.14 (Termux aarch64 build) with `sirilpy`, `numpy`, `ssl`/TLS,
+  `pip`, and a PyQt6 compatibility shim that lets many third-party Siril
+  scripts open their real Qt GUIs (for example VeraLux, `Statistical_Stretch`,
+  `NarrowbandNormalization`, CosmicClarity Denoise).
+- `QFileDialog` is bridged to a native Android file picker so Python scripts
+  can browse the real filesystem.
+
+See [SCRIPT_COMPAT.md](SCRIPT_COMPAT.md) for the on-device script
+compatibility sweep and [STATUS.md](STATUS.md) for the development log.
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| `android/` | Android app: Kotlin/Compose UI, JNI bridge, Gradle build |
+| `android/app/src/main/cpp/` | JNI bridge, headless GUI stubs, native CMake build |
+| `android/app/src/main/assets/pyqt6-shim/` | Pure-Python PyQt6 compatibility layer |
+| `android/app/src/main/assets/python-sirilpy/` | Bundled `sirilpy` client |
+| `android/app/src/main/assets/python-*.zip` | CPython stdlib, site-packages, pip and extra wheels |
+| `siril/` | Patched Siril 1.4.5 source tree |
+| `deps/` | Dependency build scripts and toolchain files |
+| `tools/` | Script sweep, shim tests, SONAME patching, helpers |
+
+`deps/` binaries (about 2 GB: Termux packages, OpenCV SDK, prebuilt libs)
+and the generated `android/app/src/main/jniLibs/` are **not** in git.
+
+## Building
+
+Current development environment is Windows 11 x64, but the Android project is
+portable. Prerequisites:
+
+- JDK 17
+- Android SDK 35, NDK `27.2.12479018`, CMake 3.22.1
+- Python 3.11+ on the host for the helper scripts
+- The native dependency tree (see below)
+
+### Native dependencies
+
+The CMake build expects a dependency prefix containing Termux aarch64
+libraries and headers (glib/gtk3, GSL, FFTW, cfitsio, wcslib, cairo, libraw,
+libtiff, libjpeg, libpng, exiv2, curl, lcms2, X11/xcb, harfbuzz/pango, …), the
+OpenCV Android SDK 4.10.0, and a prebuilt `libsiril.so`.
+
+By default they are read from `E:/sirildeps`, matching the development
+machine. Point the build somewhere else with the `SIRIL_DEPS_ROOT`
+environment variable:
+
+```powershell
+$env:SIRIL_DEPS_ROOT = "D:\sirildeps"
+```
+
+The dependency tree is distributed as a GitHub Release asset rather than
+committed here. Once it is published, a bootstrap script will unpack it and
+run `collect_libs.py` for you. Until then, rebuild it with the scripts in
+`deps/` (`termux_fetch.sh`, `termux_fetch_x11.sh`, `build_*.ps1`/`.sh`) — they
+document the exact package set.
+
+After the prefix exists, populate the packaging folder:
+
+```powershell
+python collect_libs.py
+```
+
+### Build and install
+
+```powershell
+cd android
+.\gradlew.bat assembleDebug
+adb install -r app\build\outputs\apk\debug\app-debug.apk
+```
+
+The APK is roughly 140 MB and is debug-signed.
+
+## Python runtime
+
+CPython 3.14 comes from Termux and is bundled as `libpython3.14.so` plus the
+launcher. The standard library, site-packages with numpy, and pip ship as zip
+assets and are extracted into the app's private storage on first launch (the
+extraction is versioned with a marker file, so app updates refresh them).
+Bundled extension modules have their `DT_NEEDED` entries rewritten to
+unversioned SONAMEs by `tools/patch_sonames.py`, which is what makes `ssl`,
+`_hashlib`, `pip` and HTTPS requests work inside the APK.
+
+## Known limitations
+
+- **Third-party dependency wheels.** Packages without Android/ARM64 builds
+  cannot be installed by scripts: `astropy`, `cv2`, `matplotlib`, `scipy`,
+  `numba`, `imagecodecs`, `onnxruntime` bindings, `torch`. Scripts that need
+  them fail fast with an actionable message. This is the main reason some
+  popular scripts (RC-Astro tools, VeraLux Curves/Nox, Svenesis annotate
+  tools) do not run yet.
+- **x86_64 ABI** is not built; only `arm64-v8a` is packaged.
+- **Video** (FFMS2/FFmpeg) and git integration are disabled.
+- **Custom Qt painting.** Scripts that draw with `QPainter.paintEvent` or
+  rely on `QGraphicsView` interactions are rendered as images only;
+  mouse/keyboard interaction inside those custom widgets is not replayed.
+- **StarNet** has no public ONNX model yet, and external executables cannot
+  run from app storage on Android 10+.
+- Some desktop-only tools are still simplified: manual registration,
+  comet/star picking, plot data export, aberration inspector, full
+  astrometry index workflow.
+
+## Contributing
+
+Bug reports and pull requests are welcome once the repository is public.
+Please keep the engine portable (no absolute paths), add a note to
+`STATUS.md` for larger changes, and run `tools/test_shim.py` after touching
+the PyQt6 shim.

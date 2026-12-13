@@ -1,0 +1,23 @@
+# Keep binary payloads untouched by line-ending or diff conversion.
+*.zip   binary
+*.jar   binary
+*.apk   binary
+*.so    binary
+*.a     binary
+*.deb   binary
+*.whl   binary
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.webp  binary
+*.ttf   binary
+*.otf   binary
+*.csv   text eol=lf
+*.ssf   text eol=lf
+*.py    text eol=lf
+*.kt    text eol=lf
+*.kts   text eol=lf
+*.c     text eol=lf
+*.h     text eol=lf
+*.cpp   text eol=lf
+*.md    text eol=lf

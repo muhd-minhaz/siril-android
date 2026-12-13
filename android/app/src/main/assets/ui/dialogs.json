@@ -1,0 +1,338 @@
+[
+  {
+    "file": "CLAHE_dialog.ui",
+    "id": "CLAHE_dialog",
+    "title": "Contrast-Limited Adaptive Histogram Equalization...",
+    "widgets": 18
+  },
+  {
+    "file": "Median_dialog.ui",
+    "id": "Median_dialog",
+    "title": "Median Filter",
+    "widgets": 21
+  },
+  {
+    "file": "SCNR_dialog.ui",
+    "id": "SCNR_dialog",
+    "title": "Subtractive Chromatic Green Noise Reduction",
+    "widgets": 15
+  },
+  {
+    "file": "StatWindow.ui",
+    "id": "StatWindow",
+    "title": "Statistics",
+    "widgets": 22
+  },
+  {
+    "file": "aavso_dialog.ui",
+    "id": "aavso_dialog",
+    "title": "AAVSO parameters",
+    "widgets": 28
+  },
+  {
+    "file": "aberration_inspector.ui",
+    "id": "edge_dialog",
+    "title": "Aberration Inspector",
+    "widgets": 11
+  },
+  {
+    "file": "annotate_dialog.ui",
+    "id": "annotate_dialog",
+    "title": "Annotate",
+    "widgets": 50
+  },
+  {
+    "file": "asinh_dialog.ui",
+    "id": "asinh_dialog",
+    "title": "Asinh Transformation",
+    "widgets": 21
+  },
+  {
+    "file": "astrometry_dialog.ui",
+    "id": "astrometry_dialog",
+    "title": "Image Plate Solver",
+    "widgets": 90
+  },
+  {
+    "file": "background_extraction_dialog.ui",
+    "id": "background_extraction_dialog",
+    "title": "Background Extraction",
+    "widgets": 46
+  },
+  {
+    "file": "bdeconv_dialog.ui",
+    "id": "bdeconv_dialog",
+    "title": "Deconvolution",
+    "widgets": 184
+  },
+  {
+    "file": "binxy_dialog.ui",
+    "id": "binxy_dialog",
+    "title": "Binning",
+    "widgets": 11
+  },
+  {
+    "file": "ccm_dialog.ui",
+    "id": "ccm_dialog",
+    "title": "Color Conversion Matrix",
+    "widgets": 32
+  },
+  {
+    "file": "color_calibration.ui",
+    "id": "color_calibration",
+    "title": "Color Calibration",
+    "widgets": 63
+  },
+  {
+    "file": "colorchooserdialog.ui",
+    "id": "colorchooserdialog",
+    "title": "",
+    "widgets": 8
+  },
+  {
+    "file": "composition_dialog.ui",
+    "id": "composition_dialog",
+    "title": "Image compositing",
+    "widgets": 36
+  },
+  {
+    "file": "cosmetic_dialog.ui",
+    "id": "cosmetic_dialog",
+    "title": "Cosmetic Correction",
+    "widgets": 26
+  },
+  {
+    "file": "crop_dialog.ui",
+    "id": "crop_dialog",
+    "title": "Crop sequence",
+    "widgets": 8
+  },
+  {
+    "file": "curves_dialog.ui",
+    "id": "curves_dialog",
+    "title": "Curves Transformation",
+    "widgets": 52
+  },
+  {
+    "file": "cut_coords_dialog.ui",
+    "id": "cut_coords_dialog",
+    "title": "Coordinates",
+    "widgets": 22
+  },
+  {
+    "file": "cut_dialog.ui",
+    "id": "cut_dialog",
+    "title": "Profile",
+    "widgets": 24
+  },
+  {
+    "file": "cut_spectroscopy_dialog.ui",
+    "id": "cut_spectroscopy_dialog",
+    "title": "Spectrometry",
+    "widgets": 40
+  },
+  {
+    "file": "data_dialog.ui",
+    "id": "scrolledwindow6",
+    "title": "",
+    "widgets": 7
+  },
+  {
+    "file": "denoise_dialog.ui",
+    "id": "denoise_dialog",
+    "title": "Image Denoising",
+    "widgets": 33
+  },
+  {
+    "file": "dialog_FFT.ui",
+    "id": "dialog_FFT",
+    "title": "Fourier Transform",
+    "widgets": 20
+  },
+  {
+    "file": "dialog_star_remix.ui",
+    "id": "dialog_star_remix",
+    "title": "Star Recomposition",
+    "widgets": 124
+  },
+  {
+    "file": "epf_dialog.ui",
+    "id": "epf_dialog",
+    "title": "Edge Preserving Filters",
+    "widgets": 34
+  },
+  {
+    "file": "extract_channel_dialog.ui",
+    "id": "extract_channel_dialog",
+    "title": "Channel Extraction",
+    "widgets": 15
+  },
+  {
+    "file": "extract_wavelet_layers_dialog.ui",
+    "id": "extract_wavelets_layers_dialog",
+    "title": "Wavelets Layers Extraction",
+    "widgets": 11
+  },
+  {
+    "file": "file_information_dialog.ui",
+    "id": "file_information",
+    "title": "Information",
+    "widgets": 18
+  },
+  {
+    "file": "filefilters.ui",
+    "id": "",
+    "title": "",
+    "widgets": 9
+  },
+  {
+    "file": "fixbanding_dialog.ui",
+    "id": "fixbanding_dialog",
+    "title": "Banding Reduction",
+    "widgets": 21
+  },
+  {
+    "file": "histogram_dialog.ui",
+    "id": "histogram_dialog",
+    "title": "Histogram Transformation",
+    "widgets": 107
+  },
+  {
+    "file": "icc_dialog.ui",
+    "id": "icc_dialog",
+    "title": "Color Management",
+    "widgets": 31
+  },
+  {
+    "file": "icc_gamut_dialog.ui",
+    "id": "icc_gamut_dialog",
+    "title": "Gamut visualisation",
+    "widgets": 7
+  },
+  {
+    "file": "keywords_dialog.ui",
+    "id": "keywords_dialog",
+    "title": "FITS Header",
+    "widgets": 31
+  },
+  {
+    "file": "linearmatch_dialog.ui",
+    "id": "linearmatch_dialog",
+    "title": "Linear Match",
+    "widgets": 19
+  },
+  {
+    "file": "livestacking_player.ui",
+    "id": "livestacking_player",
+    "title": "Live Stacking",
+    "widgets": 29
+  },
+  {
+    "file": "merge_cfa_dialog.ui",
+    "id": "merge_cfa_dialog",
+    "title": "Merge CFA Elements",
+    "widgets": 34
+  },
+  {
+    "file": "mouse_actions.ui",
+    "id": "mouse_actions_dialog",
+    "title": "Mouse Action Preferences",
+    "widgets": 26
+  },
+  {
+    "file": "pixelmath.ui",
+    "id": "pixel_math_dialog",
+    "title": "Sequence List",
+    "widgets": 86
+  },
+  {
+    "file": "python_scratchpad.ui",
+    "id": "python_window",
+    "title": "unsaved",
+    "widgets": 69
+  },
+  {
+    "file": "resample_dialog.ui",
+    "id": "resample_dialog",
+    "title": "Resample",
+    "widgets": 23
+  },
+  {
+    "file": "rgradient_dialog.ui",
+    "id": "rgradient_dialog",
+    "title": "Rotational Gradient",
+    "widgets": 21
+  },
+  {
+    "file": "rotation_dialog.ui",
+    "id": "rotation_dialog",
+    "title": "Rotate&Crop",
+    "widgets": 15
+  },
+  {
+    "file": "s_pcc_dialog.ui",
+    "id": "s_pcc_dialog",
+    "title": "",
+    "widgets": 109
+  },
+  {
+    "file": "satu_dialog.ui",
+    "id": "satu_dialog",
+    "title": "Color saturation",
+    "widgets": 20
+  },
+  {
+    "file": "savepopup.ui",
+    "id": "scrolledwindow4",
+    "title": "",
+    "widgets": 79
+  },
+  {
+    "file": "seqlist_dialog.ui",
+    "id": "seqlist_dialog",
+    "title": "Sequence List",
+    "widgets": 32
+  },
+  {
+    "file": "settings_window.ui",
+    "id": "settings_window",
+    "title": "Preferences",
+    "widgets": 484
+  },
+  {
+    "file": "spcc_details.ui",
+    "id": "spcc_details",
+    "title": "SPCC Details",
+    "widgets": 21
+  },
+  {
+    "file": "split_cfa_dialog.ui",
+    "id": "split_cfa_dialog",
+    "title": "Split CFA",
+    "widgets": 13
+  },
+  {
+    "file": "starnet_dialog.ui",
+    "id": "starnet_dialog",
+    "title": "StarNet Star Removal",
+    "widgets": 20
+  },
+  {
+    "file": "stars_list_window.ui",
+    "id": "stars_list_window",
+    "title": "Dynamic PSF",
+    "widgets": 85
+  },
+  {
+    "file": "unpurple_dialog.ui",
+    "id": "unpurple_dialog",
+    "title": "Unpurple Filter",
+    "widgets": 21
+  },
+  {
+    "file": "wavelets_dialog.ui",
+    "id": "wavelets_dialog",
+    "title": "Wavelets control",
+    "widgets": 58
+  }
+]

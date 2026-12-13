@@ -1,0 +1,2 @@
+pixmaps = \
+	siril.svg
