@@ -1,0 +1,28 @@
+name: shim-tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  pyqt6-shim:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install test dependency
+        run: python -m pip install --quiet numpy
+
+      - name: PyQt6 shim surface test
+        run: python tools/test_shim.py
+
+      - name: Byte-compile Python sources
+        run: |
+          python -m compileall -q tools \
+            android/app/src/main/assets/pyqt6-shim/PyQt6 \
+            android/app/src/main/assets/python-sirilpy
