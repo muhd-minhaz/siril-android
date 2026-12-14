@@ -36,6 +36,20 @@ The 27 scripts the static pass predicted as "no compiled deps" match the
 runtime result almost exactly; the extra 6–8 come from pure-python packages
 now bundled.
 
+Offline GUI probe (`tools/gui_probe.py`, 2026-12-14), 95 scripts:
+
+| Result | Count |
+|---|---|
+| GUI built and reached its event loop (`PASS`) | 18 |
+| still blocked by a package with no ARM64 build (`DEPS`) | 67 |
+| stopped on its own: no image, sequence or folder selected (`EXIT`) | 7 |
+| tkinter, which does not exist on Android (`TK`) | 3 |
+| traceback, i.e. a shim gap (`FAIL`) | 0 |
+
+Zero `FAIL` is the point: every script that gets past its package imports now
+builds a widget tree the Compose renderer can draw. The remaining work is the
+dependency wall, not the shim.
+
 ## What blocks the rest
 
 Frequency among the 68 blocked scripts:
@@ -87,3 +101,32 @@ python tools/classify_scripts.py sweep.json               # tier list
 # device: push sweep_runner.py + sweep.zip to files/scripts, run run_sweep.ssf
 # results: files/shm/import_sweep.txt
 ```
+
+### Offline GUI probe
+
+`tools/gui_probe.py` answers the next question - does the GUI actually open -
+without a phone:
+
+```
+py -3.14 -m pip install -r tools/probe-requirements.txt
+py -3.14 tools/gui_probe.py --repo /path/to/siril-scripts
+py -3.14 tools/gui_probe.py --repo ... --only VeraLux -v
+```
+
+It runs each script's module code and widget construction on the host, with the
+real bundled `sirilpy` (transport stubbed to canned image data) and the shim's
+socket pointed at a local counting server. A script counts as `PASS` when it
+reaches `QApplication.exec()`, opens a dialog, or publishes a `show` message.
+
+| Verdict | Meaning | Action |
+|---|---|---|
+| `PASS` | GUI opened | none |
+| `DEPS` | needs a package with no ARM64 build | tracked below |
+| `TK` | tkinter script, no Tk on Android | desktop-only |
+| `EXIT` | stopped on its own (no image/sequence) | none |
+| `HOSTPY` | newer syntax than the host interpreter | verify on device |
+| `FAIL` | traceback | shim or packaging bug |
+
+Treat `FAIL` as the only regression signal: `DEPS` is the dependency wall this
+document already describes.
+

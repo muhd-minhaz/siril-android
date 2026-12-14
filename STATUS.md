@@ -1133,3 +1133,89 @@ restore the native dependency tree (default `E:/sirildeps`, override with
 - `main` is protected: pull request required, the `pyqt6-shim` check must
   pass, force pushes and branch deletion are blocked. The owner keeps admin
   bypass; collaborators get Write access.
+
+## 2026-12-14 - dependency bundle, offline GUI probe, shim batch 5
+
+### Dependency tree published
+
+The 2 GB `deps/` tree cannot live in git: it contains 19,700 files including a
+292 MB archive, GitHub rejects files over 100 MB, and LFS free storage (1 GB)
+does not cover it. It is now a release asset instead:
+
+- Release `deps-v1` -> `siril-deps-arm64-v1.zip` (804 MB, 19,584 files, plus a
+  published `.sha256`). Contents: the Termux aarch64 prefix, CPython 3.14 +
+  numpy + site-packages, the pure-Python wheels, Termux/X11 packages, the
+  OpenCV 4.10.0 Android SDK and the vendored `src/` tree. Excluded as
+  redundant: x86/x86_64 OpenCV binaries, the duplicate
+  `opencv-android-sdk.zip`, `build-siril/` output and logs.
+- `tools/bootstrap.py` restores it with nothing but a Python interpreter:
+  download, SHA-256 check, plain-ZIP extract into `deps/` (or `--dest`, to be
+  pointed at by `SIRIL_DEPS_ROOT`). `--check` validates an existing tree
+  against a short list of load-bearing files.
+- `deps/` keeps its build scripts, toolchain files and package lists in git so
+  a clone can still rebuild the tree from source; `deps/README.md` explains
+  what is tracked, what the asset adds and why.
+
+### Offline GUI probe
+
+`tools/gui_probe.py` answers "does this community script's GUI actually open"
+on the host, without a phone:
+
+- each script runs in its own process with the **real bundled `sirilpy`**
+  (connection and image transfer replaced by canned data, `ensure_installed`
+  still failing for packages Android does not have), so `ImportError: cannot
+  import name ...` results mean a genuine packaging gap rather than a mock
+  gap;
+- the shim's socket points at a counting server, so `show`/`tree` traffic and
+  `QApplication.exec()` prove the GUI opened;
+- verdicts separate `DEPS` (package wall), `TK` (tkinter, no Tk on Android),
+  `EXIT` (script stopped itself: no image/sequence/folder), `HOSTPY` (newer
+  syntax than the host interpreter) from a real `FAIL`.
+- `tools/probe-requirements.txt` pins the host packages that mirror what the
+  APK bundles; the probe refuses to run without them and prints the install
+  command. Use the interpreter that has numpy (`py -3.14` here).
+
+Measured over the 95-script community repository: **18 PASS, 67 DEPS, 7 EXIT,
+3 TK, 0 FAIL**. Zero failures is the milestone - every script that clears its
+package imports now builds a widget tree the Compose renderer can draw.
+
+### Shim batch 5 (GUI construction coverage)
+
+Named gaps found by the probe and fixed in `_shim.py`/`_compat.py`:
+
+- `QWidget.style()` returns a real `QStyle` singleton; `font()`, `setFont()`,
+  `fontMetrics()`, `palette()`, `window()`, `screen()`, `winId()`,
+  `devicePixelRatio(F)`, `setFocusPolicy`, `ensurePolished`.
+- `QStyle`: `standardIcon`, `standardPixmap`, `subControlRect`,
+  `subElementRect`, `pixelMetric`, `styleHint`, `sizeFromContents`, the
+  `draw*` no-ops, `polish`/`unpolish`.
+- `QWidget.horizontalScrollBar()`/`verticalScrollBar()` return real
+  `QScrollBar` objects (parentless and hidden, so they never enter the
+  rendered tree) with `rangeChanged`, `sliderMoved/Pressed/Released`,
+  `setRange`, `value`, `singleStep`/`pageStep`.
+- `QAbstractItemModel` with `rowsInserted`/`rowsRemoved`/`columns*`/
+  `modelReset`, `begin*`/`end*` and `_ModelIndex`; `QListWidget` exposes
+  `model()`, `setModel()`, `itemDelegate()`, `takeItem`, `row`,
+  `selectedItems`, `setCurrentItem`, `currentItemChanged`, and keeps real
+  `QListWidgetItem` objects in sync with the renderer's text list.
+- `QComboBox.item()/model()/setItemText()/insertItem()/setItemEnabled()`;
+  items are `_ComboItem` objects carrying data and an enabled flag.
+- `QApplication.processEvents`/`sendPostedEvents` are static, so the
+  class-style call no longer raises `TypeError`.
+- `QMainWindow.menuBar()/statusBar()` create hidden widgets instead of
+  returning `None`; `QScreen` (with `geometry`/`availableGeometry`/`size`)
+  backs `primaryScreen()`/`screens()`/`desktop()`.
+- Layouts propagate their parent to children (`addLayout`, `insertWidget`,
+  `insertLayout`, `QGridLayout`, `QFormLayout.addRow`), including layouts
+  attached after construction, so `widget.parentWidget().layout()` works.
+  `insertWidget(indexOf(x))` with `-1` appends instead of raising.
+- `QRect.adjusted/translated/united/intersected/isValid`.
+
+Regression coverage for all of the above lives in `tools/test_shim.py`; it
+passes on 3.11 and 3.14 and in CI.
+
+Not yet re-verified on hardware: the device was offline for this batch. Hot-push
+`_shim.py`/`_compat.py`, delete `PyQt6/__pycache__`, and check Lighthouse,
+Sequence_Deleter, Umbra_Isochromatic_Stretch, osc-multi-night-stacking,
+AutoStretch_Preview and CosmicClarity_Denoise when it reconnects. The Python
+extraction marker was bumped to `.python_v33`.

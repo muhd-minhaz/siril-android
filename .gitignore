@@ -28,6 +28,9 @@ deps/python-pip/
 # Downloaded SDK archives (large; see README)
 deps/opencv-android-sdk.zip
 
+# Release bundle downloaded by tools/bootstrap.py
+.deps-cache/
+
 # Generated native libraries copied out of deps/ for packaging.
 android/app/src/main/jniLibs/
 

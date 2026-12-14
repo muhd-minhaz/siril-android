@@ -359,6 +359,12 @@ def _run_single(script_path, port, tmpdir, verbose):
     os.environ["SIRIL_SHM_DIR"] = tmpdir
     os.environ["TMPDIR"] = tmpdir
     sys.path.insert(0, SHIM_ROOT)
+    # Pure-Python packages the APK pre-seeds into the user site directory
+    # (tifffile fallback, pytz, platformdirs, ...). They live under deps/ in a
+    # checkout, so put that on the path too or the probe reports a false wall.
+    extra = os.path.abspath(os.path.join(HERE, "..", "deps", "python-extra"))
+    if os.path.isdir(extra):
+        sys.path.insert(1, extra)
 
     import PyQt6.QtWidgets as QtW
     import PyQt6._shim as shim
@@ -499,7 +505,8 @@ def main():
     # pyqt6 is the shim itself (added to sys.path in the child) and tiffile is
     # a generated fallback from deps/python-extra, so neither is expected on
     # the host interpreter.
-    host_checked = BUNDLED - {"pyqt6", "tiffile"}
+    host_checked = {n.replace("-", "_") for n in BUNDLED} - {"pyqt6",
+                                                              "tiffile"}
     absent = sorted(name for name in host_checked
                     if importlib.util.find_spec(name) is None)
     if absent:
