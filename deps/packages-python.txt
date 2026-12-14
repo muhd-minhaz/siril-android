@@ -1,0 +1,14 @@
+# Termux packages that make up deps/python: the interpreter, its extension
+# modules and numpy. Extracted into deps/python (lib/python3.14,
+# lib/libpython3.14.so, lib/python3.14/site-packages/numpy*) by
+# `python tools/fetch_deps.py python`.
+python
+python-static
+libc++
+ncurses
+readline
+zlib
+libopenblas
+libsqlite
+gdbm
+python-numpy

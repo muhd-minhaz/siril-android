@@ -22,7 +22,26 @@ jobs:
         run: python tools/test_shim.py
 
       - name: Byte-compile Python sources
-        run: |
+        run: |-
           python -m compileall -q tools \
             android/app/src/main/assets/pyqt6-shim/PyQt6 \
             android/app/src/main/assets/python-sirilpy
+
+  pyqt6-shim-314:
+    # The APK ships CPython 3.14; the shim must import cleanly there too.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Install test dependency
+        run: python -m pip install --quiet numpy
+
+      - name: PyQt6 shim surface test
+        run: python tools/test_shim.py
+
+      - name: Dependency fetcher smoke test
+        run: python tools/fetch_deps.py --list

@@ -1,9 +1,10 @@
 $ErrorActionPreference = "Stop"
-$ndk = "C:\Users\Minhaz\AppData\Local\Android\Sdk\ndk\27.2.12479018"
-$cmake = "C:\Users\Minhaz\AppData\Local\Android\Sdk\cmake\3.22.1\bin\cmake.exe"
-$ninja = "C:\Users\Minhaz\AppData\Local\Android\Sdk\cmake\3.22.1\bin\ninja.exe"
-$src = "E:\Siril Android Port\deps\src"
-$prefix = "E:\Siril Android Port\deps\arm64-v8a"
+. (Join-Path $PSScriptRoot "env.ps1")
+$ndk = $NdkRoot
+$cmake = $CMake
+$ninja = $Ninja
+$src = $Src
+$prefix = $Prefix
 New-Item -ItemType Directory -Force -Path $src, $prefix | Out-Null
 $common = @(
   "-DCMAKE_TOOLCHAIN_FILE=$ndk/build/cmake/android.toolchain.cmake",

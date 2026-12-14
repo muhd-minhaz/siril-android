@@ -1,0 +1,64 @@
+name: Bug report
+description: Something in the app, the shim or the build is broken
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Please trim logs to the relevant traceback —
+        full `logcat` dumps are hard to triage.
+  - type: input
+    id: device
+    attributes:
+      label: Device and Android version
+      placeholder: Poco X5 Pro, Android 14, arm64-v8a
+    validations:
+      required: true
+  - type: input
+    id: build
+    attributes:
+      label: App version
+      description: Release tag, or the commit you built from.
+      placeholder: v0.1.0-alpha / main @ 70ec67c
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where does it go wrong?
+      options:
+        - Image preview or processing
+        - Docked dialog / panels
+        - Siril script (.ssf)
+        - Python script (.py, PyQt6 shim)
+        - Build, dependencies or CI
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Processing → Background Extraction
+        2. Tap Compute
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected and actual result
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: "`adb logcat -s SirilNative:* QtGui:*`, or the probe verdict for script issues."
+      render: text
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: Screenshot, script name, file type, sequence size — whatever helps.

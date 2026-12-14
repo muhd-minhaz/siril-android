@@ -1,0 +1,8 @@
+# Packages from the Termux X11 repository (GTK3 + the X extensions it needs).
+# They land in the same prefix as the main-repo packages.
+# Fetch with: python tools/fetch_deps.py x11
+gtk3
+libxcomposite
+libxdamage
+libxinerama
+libxkbcommon

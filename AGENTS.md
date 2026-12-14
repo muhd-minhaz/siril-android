@@ -16,10 +16,12 @@ with `sirilpy` and a pure-Python PyQt6 compatibility shim.
 - **Do not commit generated or vendored binaries.** `deps/` (≈2 GB),
   `android/app/src/main/jniLibs/` and `android/app/build/` are ignored.
   Git cannot take the dependency tree anyway: it contains files over GitHub's
-  100 MB limit and LFS free storage is 1 GB. It ships as the `deps-v1` release
-  asset; `python tools/bootstrap.py` restores it (see README.md).
+  100 MB limit and LFS free storage is 1 GB. `python tools/fetch_deps.py`
+  downloads it from Termux/OpenCV/PyPI with SHA-256 verification (see
+  README.md); only the build scripts, package lists and source wheels are
+  tracked under `deps/`.
 - **No absolute paths in tracked files.** Resolve the dependency root from
-  `SIRIL_DEPS_ROOT` (CMake and `collect_libs.py` already do).
+  `SIRIL_DEPS_ROOT` (CMake, `collect_libs.py` and `fetch_deps.py` already do).
 - **Fix the environment, not individual scripts.** When a third-party script
   fails, prefer a general fix in `assets/pyqt6-shim/` or `assets/python-sirilpy/`
   over patching that script.
@@ -40,15 +42,22 @@ with `sirilpy` and a pure-Python PyQt6 compatibility shim.
 ## Build
 
 Prerequisites: JDK 17, Android SDK 35, NDK `27.2.12479018`, CMake 3.22.1, and
-the dependency prefix (default `E:/sirildeps`, override with
-`SIRIL_DEPS_ROOT`).
+the dependency tree (default `<repo>/deps`, override with `SIRIL_DEPS_ROOT`).
 
 ```powershell
-python collect_libs.py          # copy required .so files into jniLibs
+python tools/fetch_deps.py              # download Termux/OpenCV/CPython deps
+python tools/fetch_deps.py --check      # verify a tree before blaming a build
+python tools/fetch_deps.py native --run # build glib/cairo/libs + libsiril.so
+python tools/fetch_deps.py assemble     # python-*.zip assets + jniLibs
+python collect_libs.py                  # copy required .so files into jniLibs
 cd android
-gradlew.bat assembleDebug       # or ./gradlew on Linux/macOS
+gradlew.bat assembleDebug               # or ./gradlew on Linux/macOS
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
+
+`fetch_deps.py native --run` is the only step that needs Git Bash (meson for
+GLib and cairo); it ends with `<deps>/build-siril/libsiril.so`, which
+`collect_libs.py` reads. Re-run it whenever `siril/` changes.
 
 Do not edit `android/app/src/main/jniLibs/` or `deps/` by hand; regenerate them.
 

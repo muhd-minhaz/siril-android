@@ -1,0 +1,999 @@
+"""Download and assemble the native dependencies in ``deps/`` from upstream.
+
+Nothing large is committed to git. Everything the build needs is fetched from
+its public source and checked against the SHA-256 published in the package
+index:
+
+- Termux aarch64 ``.deb`` packages (glib/gtk3, GSL, FFTW, cfitsio, wcslib,
+  cairo, libraw, libtiff, libjpeg, libpng, exiv2, curl, lcms2, X11/xcb, ...)
+- the Termux X11 packages (GTK3 and the X extensions it needs)
+- the Termux CPython 3.14 build, its extension modules and numpy
+- OpenCV's official Android SDK 4.10.0
+- the pure-Python wheels that ship inside the APK
+
+Stages
+------
+``download``  (default) fetch and unpack the packages above into ``deps/``
+``assemble``  rebuild ``assets/python-{stdlib,site,pip,extra}.zip`` and the
+              Python shared objects in ``jniLibs/arm64-v8a`` from ``deps/``
+``native``    print (or run, with ``--run``) the NDK build steps for the
+              libraries that must be compiled: glib, cairo and the CMake set
+
+Examples
+--------
+::
+
+    python tools/fetch_deps.py                  # download everything
+    python tools/fetch_deps.py termux x11       # only the C libraries
+    python tools/fetch_deps.py --list           # show what would be fetched
+    python tools/fetch_deps.py --offline        # use deps/downloads only
+    python tools/fetch_deps.py assemble         # zips + jniLibs from deps/
+    python tools/fetch_deps.py native --run     # run the build scripts
+
+After a full run, ``python collect_libs.py`` and a Gradle build complete the
+APK. See README.md ("Native dependencies") for the toolchain requirements.
+"""
+import argparse
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import time
+import urllib.error
+import urllib.request
+import zipfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, ".."))
+# Tracked control files (lists, indexes, source wheels) always live in the
+# checkout; the tree they describe can be redirected with SIRIL_DEPS_ROOT so
+# the build scripts, collect_libs.py and CMake all agree on one location.
+LISTS = os.path.join(ROOT, "deps")
+DEPS = os.path.abspath(os.environ.get("SIRIL_DEPS_ROOT") or LISTS)
+CACHE = os.path.join(DEPS, "downloads")
+PREFIX = os.path.join(DEPS, "arm64-v8a")
+ASSETS = os.path.join(ROOT, "android", "app", "src", "main", "assets")
+JNI = os.path.join(ROOT, "android", "app", "src", "main", "jniLibs",
+                   "arm64-v8a")
+
+TERMUX_BASE = "https://packages.termux.dev/apt/termux-main"
+TERMUX_DIST = TERMUX_BASE + "/dists/stable/main/binary-aarch64"
+TERMUX_X11_BASE = "https://packages.termux.dev/apt/termux-x11"
+TERMUX_X11_DIST = TERMUX_X11_BASE + "/dists/x11/main/binary-aarch64"
+OPENCV_VERSION = "4.10.0"
+OPENCV_URL = ("https://github.com/opencv/opencv/releases/download/"
+              f"{OPENCV_VERSION}/opencv-{OPENCV_VERSION}-android-sdk.zip")
+TERMUX_USR = "data/data/com.termux/files/usr"
+
+# Termux package -> directory name under deps/python, matching the layout the
+# packaging step expects. Anything not listed keeps its package name.
+PYTHON_DIRS = {
+    "python": "py",
+    "python-static": "pystatic",
+    "python-numpy": "numpy",
+    "libc++": "libcxx",
+    "libopenblas": "openblas",
+}
+
+# Pure-Python packages required by the Python assets. numpy comes from the
+# Termux deb, the rest from PyPI.
+SITE_PACKAGES = ["requests", "urllib3", "idna", "certifi", "packaging",
+                 "charset_normalizer"]
+
+UA = {"User-Agent": "siril-android-fetch-deps/1.0"}
+
+
+# --------------------------------------------------------------------------
+# small helpers
+# --------------------------------------------------------------------------
+def _read_list(path):
+    if not os.path.exists(path):
+        raise SystemExit(f"missing package list: {path}")
+    packages = []
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            line = line.split("#", 1)[0].strip()
+            if line:
+                packages.append(line)
+    return packages
+
+
+def _parse_index(path):
+    """Debian Packages index -> {package: (filename, sha256, size)}."""
+    if not os.path.exists(path):
+        raise SystemExit(f"missing package index: {path}\n"
+                         "fetch it once with --refresh-index")
+    entries = {}
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        block = {}
+        for raw in fh:
+            line = raw.rstrip("\r\n")
+            if not line.strip():
+                _add_entry(entries, block)
+                block = {}
+                continue
+            if line.startswith(" ") or ":" not in line:
+                continue
+            key, _, value = line.partition(":")
+            block[key.strip()] = value.strip()
+        _add_entry(entries, block)
+    return entries
+
+
+def _add_entry(entries, block):
+    name = block.get("Package")
+    filename = block.get("Filename")
+    if not name or not filename:
+        return
+    size = block.get("Size")
+    entries[name] = (filename, block.get("SHA256", ""),
+                     int(size) if size and size.isdigit() else None)
+
+
+def _sha256(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _human(n):
+    return f"{n / 1048576:.1f} MB"
+
+
+def _download(url, dest, sha256="", size=None):
+    """Fetch ``url`` to ``dest`` unless a verified copy is already there."""
+    name = os.path.basename(dest)
+    if os.path.exists(dest):
+        if size is not None and os.path.getsize(dest) != size:
+            print(f"  ! {name}: size mismatch, downloading again")
+            os.remove(dest)
+        elif sha256 and _sha256(dest) != sha256:
+            print(f"  ! {name}: checksum mismatch, downloading again")
+            os.remove(dest)
+        else:
+            print(f"  = {name} (cached)")
+            return dest
+    if _OFFLINE:
+        raise SystemExit(f"--offline but {name} is not in {CACHE}")
+
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    part = dest + ".part"
+    print(f"  > {name} ({_human(size) if size else 'unknown size'})")
+    req = urllib.request.Request(url, headers=UA)
+    started = time.time()
+    try:
+        with urllib.request.urlopen(req) as resp, open(part, "wb") as out:
+            total = size or int(resp.headers.get("Content-Length") or 0)
+            done = 0
+            next_report = 8 << 20
+            while True:
+                chunk = resp.read(1 << 20)
+                if not chunk:
+                    break
+                out.write(chunk)
+                done += len(chunk)
+                if done >= next_report:
+                    rate = done / max(time.time() - started, 1e-6) / 1048576
+                    pct = f" {done * 100 // total:3d}%" if total else ""
+                    print(f"    {_human(done)}{pct}  {rate:.1f} MB/s")
+                    next_report += 8 << 20
+    except urllib.error.HTTPError as exc:
+        os.path.exists(part) and os.remove(part)
+        raise SystemExit(f"download failed: HTTP {exc.code} for {url}")
+    except urllib.error.URLError as exc:
+        os.path.exists(part) and os.remove(part)
+        raise SystemExit(f"download failed: {exc.reason} for {url}")
+    if sha256:
+        got = _sha256(part)
+        if got != sha256:
+            os.remove(part)
+            raise SystemExit(f"checksum mismatch for {name}\n"
+                             f"  expected {sha256}\n  got      {got}")
+    os.replace(part, dest)
+    return dest
+
+
+def _deb_data_tar(deb_path):
+    """Return an open TarFile for the data member of a .deb (an ar archive)."""
+    with open(deb_path, "rb") as fh:
+        if fh.read(8) != b"!<arch>\n":
+            raise SystemExit(f"{deb_path} is not a .deb archive")
+        while True:
+            header = fh.read(60)
+            if len(header) < 60:
+                break
+            name = header[:16].decode("ascii", "replace").strip().rstrip("/")
+            size = int(header[48:58].decode("ascii").strip())
+            offset = fh.tell()
+            if name.startswith("data.tar"):
+                fh.seek(offset)
+                payload = fh.read(size)
+                break
+            fh.seek(offset + size + (size & 1))
+        else:
+            raise SystemExit(f"{deb_path} has no data.tar member")
+    import io
+    return tarfile.open(fileobj=io.BytesIO(payload))
+
+
+_PENDING_LINKS = []
+
+
+def _make_symlink(path, linkname):
+    """Create ``path`` -> ``linkname``; queue a copy on unprivileged Windows."""
+    if os.path.lexists(path):
+        os.remove(path)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    try:
+        os.symlink(linkname, path)
+        return True
+    except (OSError, NotImplementedError):
+        _PENDING_LINKS.append((path, linkname))
+        return False
+
+
+def _resolve_links(label=""):
+    """Materialise queued symlinks as copies (Windows without Developer Mode).
+
+    A link target can live in a package that is unpacked later, so this is
+    called repeatedly and only reports the ones it could resolve.
+    """
+    pending, _PENDING_LINKS[:] = list(_PENDING_LINKS), []
+    resolved = 0
+    for path, linkname in pending:
+        src = os.path.normpath(os.path.join(os.path.dirname(path), linkname))
+        if not os.path.isfile(src):
+            _PENDING_LINKS.append((path, linkname))
+            continue
+        shutil.copy2(src, path)
+        resolved += 1
+    if resolved:
+        print(f"  links: {resolved} symlinks written as copies{label}")
+    return resolved
+
+
+def _extract_deb(deb_path, dest, keep_prefix=False):
+    """Unpack a Termux package under ``dest``.
+
+    With ``keep_prefix`` the archive's ``data/data/com.termux/files/usr``
+    prefix is preserved (needed by the Python tree, which the packaging step
+    reads at that exact path); otherwise only ``lib``, ``include`` and
+    ``share`` are kept and the prefix is dropped.
+    """
+    with _deb_data_tar(deb_path) as tar:
+        for member in tar.getmembers():
+            if not (member.isfile() or member.issym()):
+                continue
+            name = member.name
+            if name.startswith("./"):
+                name = name[2:]
+            if not name.startswith(TERMUX_USR + "/"):
+                continue
+            rel = name[len(TERMUX_USR) + 1:]
+            if rel.split("/")[0] not in ("lib", "include", "share"):
+                continue
+            archive_path = name if keep_prefix else rel
+            # tarfile refuses ".." itself; this is belt and braces.
+            if os.path.normpath(archive_path).startswith(".."):
+                continue
+            target = os.path.join(dest, *archive_path.split("/"))
+            if member.issym():
+                _make_symlink(target, member.linkname)
+                continue
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            src = tar.extractfile(member)
+            if src is None:
+                continue
+            with src, open(target, "wb") as out:
+                shutil.copyfileobj(src, out, 1 << 20)
+            try:
+                os.chmod(target, member.mode & 0o777)
+            except OSError:
+                pass
+    _resolve_links()
+
+
+# --------------------------------------------------------------------------
+# stages
+# --------------------------------------------------------------------------
+def stage_debs(packages, index_path, base_url, work_dir, label):
+    index = _parse_index(index_path)
+    downloaded = unpacked = 0
+    for pkg in packages:
+        entry = index.get(pkg) or index.get(pkg.replace("libc++", "libcxx"))
+        if entry is None:
+            print(f"  ! {pkg}: not in {os.path.basename(index_path)}, skipped")
+            continue
+        filename, sha, size = entry
+        deb = os.path.join(CACHE, os.path.basename(filename))
+        _download(f"{base_url}/{filename}", deb, sha, size)
+        downloaded += 1
+        dest = os.path.join(work_dir, f"x-{pkg}")
+        stamp = os.path.join(dest, ".unpacked")
+        if os.path.exists(stamp) and os.path.getsize(stamp) == size:
+            continue
+        if os.path.isdir(dest):
+            shutil.rmtree(dest)
+        os.makedirs(dest)
+        _extract_deb(deb, dest)
+        with open(stamp, "w", encoding="utf-8") as fh:
+            fh.write(str(size))
+        unpacked += 1
+        print(f"    unpacked {pkg}")
+    print(f"  {label}: {downloaded} packages cached, {unpacked} unpacked")
+
+
+def stage_termux():
+    packages = _read_list(os.path.join(LISTS, "packages-termux.txt"))
+    print(f"termux: {len(packages)} packages into deps/arm64-v8a")
+    stage_debs(packages, os.path.join(LISTS, "termux-Packages.txt"),
+               TERMUX_BASE, os.path.join(DEPS, "termux"), "termux")
+    # The prefix is the union of lib/, include/ and share/ from every package.
+    _collect_prefix(os.path.join(DEPS, "termux"))
+
+
+def stage_x11():
+    packages = _read_list(os.path.join(LISTS, "packages-termux-x11.txt"))
+    print(f"x11: {len(packages)} packages into deps/arm64-v8a")
+    stage_debs(packages, os.path.join(LISTS, "termux-x11-Packages.txt"),
+               TERMUX_X11_BASE, os.path.join(DEPS, "termux-x11"), "x11")
+    _collect_prefix(os.path.join(DEPS, "termux-x11"))
+
+
+def _collect_prefix(src_root):
+    """Merge every unpacked package's usr/{lib,include,share} into the prefix."""
+    copied = 0
+    for entry in sorted(os.listdir(src_root)):
+        if not entry.startswith("x-"):
+            continue
+        pkg_root = os.path.join(src_root, entry)
+        for sub in ("lib", "include", "share"):
+            src = os.path.join(pkg_root, sub)
+            if not os.path.isdir(src):
+                continue
+            dst = os.path.join(PREFIX, sub)
+            os.makedirs(dst, exist_ok=True)
+            for dirpath, _, names in os.walk(src):
+                rel = os.path.relpath(dirpath, src)
+                target_dir = os.path.join(dst, rel) if rel != "." else dst
+                os.makedirs(target_dir, exist_ok=True)
+                for name in names:
+                    s = os.path.join(dirpath, name)
+                    d = os.path.join(target_dir, name)
+                    if os.path.lexists(d):
+                        continue
+                    if os.path.islink(s):
+                        try:
+                            os.symlink(os.readlink(s), d)
+                        except (OSError, NotImplementedError):
+                            pass
+                        continue
+                    shutil.copy2(s, d)
+                    copied += 1
+    print(f"  prefix: {copied} new files in deps/arm64-v8a")
+
+
+def stage_python():
+    packages = _read_list(os.path.join(LISTS, "packages-python.txt"))
+    # The CPython, numpy and extension-module packages come from the same
+    # Termux main repository as the C libraries, so one index covers both.
+    index_path = os.path.join(LISTS, "termux-Packages.txt")
+    index = _parse_index(index_path)
+    print(f"python: {len(packages)} packages into deps/python")
+    for pkg in packages:
+        entry = index.get(pkg)
+        if entry is None:
+            print(f"  ! {pkg}: not in termux-Packages.txt, skipped")
+            continue
+        filename, sha, size = entry
+        deb = os.path.join(CACHE, os.path.basename(filename))
+        _download(f"{TERMUX_BASE}/{filename}", deb, sha, size)
+        dest = os.path.join(DEPS, "python", PYTHON_DIRS.get(pkg, pkg))
+        stamp = os.path.join(dest, ".unpacked")
+        if os.path.exists(stamp) and os.path.getsize(stamp) == size:
+            continue
+        if os.path.isdir(dest):
+            shutil.rmtree(dest)
+        os.makedirs(dest)
+        _extract_deb(deb, dest, keep_prefix=True)
+        with open(stamp, "w", encoding="utf-8") as fh:
+            fh.write(str(size))
+        print(f"    unpacked {pkg} -> {os.path.basename(dest)}")
+    stage_site()
+
+
+def stage_site():
+    """Assemble deps/python/site-fixed: numpy plus the pure-Python helpers.
+
+    The APK ships this directory as ``python-site.zip``, so it has to contain
+    everything ``sirilpy`` imports before it can talk to the app: numpy from
+    the Termux package, requests and its prerequisites from PyPI.
+    """
+    site = os.path.join(DEPS, "python", "site-fixed")
+    numpy_site = os.path.join(DEPS, "python", "numpy", TERMUX_USR, "lib",
+                              "python3.14", "site-packages")
+    if not os.path.isdir(numpy_site):
+        raise SystemExit("deps/python/numpy is missing; run the python stage "
+                         "first")
+    copied = 0
+    for name in sorted(os.listdir(numpy_site)):
+        src = os.path.join(numpy_site, name)
+        dst = os.path.join(site, name)
+        if os.path.lexists(dst):
+            continue
+        os.makedirs(site, exist_ok=True)
+        if os.path.isdir(src):
+            shutil.copytree(src, dst, symlinks=True)
+        else:
+            shutil.copy2(src, dst)
+        copied += 1
+    print(f"site: {copied} numpy entries -> deps/python/site-fixed")
+
+    wheels = _pip_download(SITE_PACKAGES, universal=True)
+    unpacked = 0
+    for wheel in wheels:
+        with zipfile.ZipFile(wheel) as zf:
+            for info in zf.infolist():
+                if info.filename.endswith("/"):
+                    continue
+                target = os.path.join(site, *info.filename.split("/"))
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                with zf.open(info) as src, open(target, "wb") as out:
+                    shutil.copyfileobj(src, out, 1 << 20)
+                unpacked += 1
+        print(f"    {os.path.basename(wheel)}")
+    print(f"site: {unpacked} files from {len(wheels)} wheels -> "
+          "deps/python/site-fixed")
+
+
+def _pip_download(packages, universal=False, dest=None):
+    """Download wheels with pip and return the local paths.
+
+    ``universal`` restricts pip to ``*-none-any`` wheels, which is what ARM64
+    needs for packages that also publish host-compiled wheels.
+    """
+    dest = dest or os.path.join(CACHE, "wheels")
+    os.makedirs(dest, exist_ok=True)
+    before = {n for n in os.listdir(dest) if n.endswith(".whl")}
+    cmd = [sys.executable, "-m", "pip", "download", "--no-deps",
+           "--only-binary", ":all:", "--dest", dest]
+    if universal:
+        cmd += ["--platform", "any", "--python-version", "3.14",
+                "--implementation", "py", "--abi", "none"]
+    cmd += packages
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    if result.returncode != 0:
+        print(result.stdout[-3000:])
+        print(result.stderr[-3000:], file=sys.stderr)
+        raise SystemExit(f"pip download failed for: {', '.join(packages)}")
+    got = {n for n in os.listdir(dest) if n.endswith(".whl")}
+    return [os.path.join(dest, n) for n in sorted(got)]
+
+
+def stage_opencv():
+    print(f"opencv: Android SDK {OPENCV_VERSION} -> deps/opencv")
+    zip_path = _download(OPENCV_URL, os.path.join(CACHE,
+                                                  os.path.basename(OPENCV_URL)))
+    dest = os.path.join(DEPS, "opencv", f"OpenCV-android-sdk")
+    stamp = os.path.join(dest, ".unpacked")
+    if os.path.exists(stamp):
+        print("  = already unpacked")
+        return
+    wanted = ("sdk/native/jni/", "sdk/native/libs/arm64-v8a/",
+              "sdk/native/staticlibs/arm64-v8a/",
+              "sdk/native/3rdparty/libs/arm64-v8a/")
+    count = 0
+    with zipfile.ZipFile(zip_path) as zf:
+        for info in zf.infolist():
+            name = info.filename
+            if not name.startswith("OpenCV-android-sdk/"):
+                continue
+            rel = name[len("OpenCV-android-sdk/"):]
+            if not rel.startswith(wanted) or rel.endswith("/"):
+                continue
+            target = os.path.join(dest, rel)
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with zf.open(info) as src, open(target, "wb") as out:
+                shutil.copyfileobj(src, out, 1 << 20)
+            count += 1
+            if count % 200 == 0:
+                print(f"    {count} files")
+    with open(os.path.join(dest, ".unpacked"), "w") as fh:
+        fh.write(OPENCV_VERSION)
+    print(f"  unpacked {count} arm64-v8a files")
+
+
+def stage_wheels():
+    """Download the pure-Python wheels the APK ships (deps/pure-wheels)."""
+    dest = os.path.join(LISTS, "pure-wheels")
+    os.makedirs(dest, exist_ok=True)
+    packages = {}
+    for name in sorted(os.listdir(dest)):
+        if name.endswith(".whl"):
+            packages[name.split("-")[0].lower().replace("_", "-")] = name
+    wanted = ["pytz", "tifffile", "platformdirs", "appdirs", "tzlocal",
+              "send2trash", "exifread", "largestinteriorrectangle", "imageio"]
+    missing = [w for w in wanted if w.replace("_", "-") not in packages]
+    if not missing:
+        print(f"wheels: all {len(wanted)} present in deps/pure-wheels")
+        return
+    print(f"wheels: downloading {', '.join(missing)} from PyPI")
+    _pip_download(missing, universal=True, dest=dest)
+
+
+def stage_pipwheel():
+    """Ensure deps/python/pipwheel holds the pip wheel shipped as pip.zip."""
+    dest = os.path.join(DEPS, "python", "pipwheel")
+    os.makedirs(dest, exist_ok=True)
+    if any(n.startswith("pip-") and n.endswith(".whl")
+           for n in os.listdir(dest)):
+        print("pipwheel: pip wheel already in deps/python/pipwheel")
+        return
+    print("pipwheel: downloading pip from PyPI")
+    _pip_download(["pip"], universal=True, dest=dest)
+
+
+# --------------------------------------------------------------------------
+# assemble the APK-side assets from deps/
+# --------------------------------------------------------------------------
+STDLIB_SKIP_DIRS = {"site-packages", "lib-dynload", "dist-packages",
+                    "__pycache__", "test", "tests", "idlelib", "tkinter",
+                    "turtledemo", "ensurepip", "venv", "idle_test"}
+STDLIB_SKIP_PREFIX = ("config-",)
+
+
+def _py_tree_root(*parts):
+    return os.path.join(DEPS, "python", *parts, TERMUX_USR, "lib", "python3.14")
+
+
+def _write_zip(out_path, entries):
+    """entries: iterable of (abs path, archive name). Returns file count."""
+    tmp = out_path + ".tmp"
+    count = 0
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+        for path, name in entries:
+            z.write(path, name)
+            count += 1
+    os.replace(tmp, out_path)
+    print(f"  {os.path.basename(out_path)}: {count} files, "
+          f"{_human(os.path.getsize(out_path))}")
+    return count
+
+
+def _walk_files(root, skip_dirs, skip_prefix=(), suffix_skip=(".pyc", ".a",
+                                                             ".so", ".o")):
+    for dirpath, dirnames, names in os.walk(root):
+        rel = os.path.relpath(dirpath, root)
+        parts = [] if rel == "." else rel.split(os.sep)
+        if any(p in skip_dirs or p.startswith(skip_prefix) for p in parts):
+            dirnames[:] = []
+            continue
+        dirnames[:] = [d for d in dirnames
+                       if d not in skip_dirs
+                       and not d.startswith(skip_prefix)]
+        for name in names:
+            if name.endswith(suffix_skip):
+                continue
+            full = os.path.join(dirpath, name)
+            if os.path.islink(full):
+                continue
+            yield full
+
+
+def assemble_stdlib():
+    root = _py_tree_root("py")
+    if not os.path.isdir(root):
+        raise SystemExit("deps/python/py is missing; run the download stage "
+                         "first")
+    entries = []
+    for path in _walk_files(root, STDLIB_SKIP_DIRS, STDLIB_SKIP_PREFIX):
+        rel = os.path.relpath(path, root).replace(os.sep, "/")
+        entries.append((path, rel))
+    return _write_zip(os.path.join(ASSETS, "python-stdlib.zip"), entries)
+
+
+def assemble_site():
+    site_fixed = os.path.join(DEPS, "python", "site-fixed")
+    numpy_root = os.path.join(DEPS, "python", "numpy", TERMUX_USR, "lib",
+                              "python3.14", "site-packages")
+    entries = []
+    if os.path.isdir(numpy_root):
+        for path in _walk_files(numpy_root, {"__pycache__", "tests"}):
+            rel = os.path.relpath(path, numpy_root).replace(os.sep, "/")
+            entries.append((path, rel))
+    if os.path.isdir(site_fixed):
+        for path in _walk_files(site_fixed, {"__pycache__"}):
+            rel = os.path.relpath(path, site_fixed).replace(os.sep, "/")
+            if any(e[1] == rel for e in entries):
+                continue
+            entries.append((path, rel))
+    if not entries:
+        raise SystemExit("no site-packages content found; run the download "
+                         "stage first")
+    return _write_zip(os.path.join(ASSETS, "python-site.zip"), entries)
+
+
+def assemble_pip():
+    wheel = None
+    wheel_dir = os.path.join(DEPS, "python", "pipwheel")
+    if os.path.isdir(wheel_dir):
+        for name in sorted(os.listdir(wheel_dir)):
+            if name.startswith("pip-") and name.endswith(".whl"):
+                wheel = os.path.join(wheel_dir, name)
+    if wheel is None:
+        raise SystemExit("deps/python/pipwheel has no pip wheel; run "
+                         "`python tools/fetch_deps.py python` first")
+    tmp = os.path.join(ASSETS, "python-pip.zip.tmp")
+    with zipfile.ZipFile(wheel) as src, \
+            zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED,
+                            compresslevel=9) as out:
+        for info in src.infolist():
+            if info.filename.endswith("/"):
+                continue
+            with src.open(info) as fh:
+                data = fh.read()
+            out.writestr(info.filename, data)
+    os.replace(tmp, os.path.join(ASSETS, "python-pip.zip"))
+    print(f"  python-pip.zip: from {os.path.basename(wheel)}")
+
+
+def assemble_jnilibs():
+    """Copy libpython3.14.so and rename extension modules to libpy_*.so.
+
+    Android only packages files called lib*.so from jniLibs, and the Python
+    loader in MainActivity symlinks libpy_x.so back to x.so inside
+    lib-dynload; the same rename applies to numpy's compiled modules.
+    """
+    python_so = os.path.join(DEPS, "python", "py", TERMUX_USR, "lib",
+                             "libpython3.14.so")
+    if not os.path.isfile(python_so):
+        raise SystemExit("deps/python/py has no libpython3.14.so; run the "
+                         "download stage first")
+    os.makedirs(JNI, exist_ok=True)
+    shutil.copy2(python_so, os.path.join(JNI, "libpython3.14.so"))
+
+    copied = 0
+    sources = []
+    dynload = os.path.join(_py_tree_root("py"), "lib-dynload")
+    if os.path.isdir(dynload):
+        sources += [os.path.join(dynload, n) for n in os.listdir(dynload)
+                    if n.endswith(".so")]
+    numpy_site = os.path.join(DEPS, "python", "numpy", TERMUX_USR, "lib",
+                              "python3.14", "site-packages")
+    for dirpath, _, names in os.walk(numpy_site):
+        for name in names:
+            if name.endswith(".so") and ".cpython-" in name:
+                sources.append(os.path.join(dirpath, name))
+    for src in sources:
+        target = os.path.join(JNI, "libpy_" + os.path.basename(src))
+        shutil.copy2(src, target)
+        copied += 1
+    print(f"  jniLibs: libpython3.14.so + {copied} libpy_*.so")
+    print("  next: python tools/patch_sonames.py  (unversioned DT_NEEDED)")
+
+
+def stage_assemble():
+    print("assemble: APK assets and jniLibs from deps/")
+    assemble_stdlib()
+    assemble_site()
+    assemble_pip()
+    assemble_jnilibs()
+    subprocess.run([sys.executable,
+                    os.path.join(HERE, "build_python_extra.py")], check=True)
+
+
+# --------------------------------------------------------------------------
+# native build steps
+# --------------------------------------------------------------------------
+NATIVE_STEPS = [
+    ("glib", "bash deps/build_glib.sh",
+     "GLib 2.80.5 (patched: no mount/selinux, no bsymbolic)"),
+    ("cairo", "bash deps/build_cairo.sh",
+     "pixman 0.44.2 + cairo 1.18.2 (pixman backend only)"),
+    ("cmake libs", "powershell -File deps/build_cmake_libs.ps1",
+     "libpng, expat, libtiff, libjpeg-turbo, lcms2, fftw, GSL, cfitsio, "
+     "wcslib, libraw, exiv2, ... via the NDK CMake toolchain"),
+    ("siril", "engine", "libsiril.so into <deps>/build-siril (needed by "
+     "collect_libs.py)"),
+]
+
+
+def _siril_build_dir():
+    return os.path.join(DEPS, "build-siril")
+
+
+def _find_sdk_tool(names):
+    """Locate cmake/ninja on PATH or in the Android SDK's cmake packages."""
+    for name in names:
+        found = shutil.which(name)
+        if found:
+            return os.path.dirname(found), found
+    sdk = os.environ.get("ANDROID_HOME") or os.environ.get(
+        "ANDROID_SDK_ROOT") or os.path.join(
+            os.environ.get("LOCALAPPDATA", ""), "Android", "Sdk")
+    root = os.path.join(sdk, "cmake")
+    if os.path.isdir(root):
+        for version in sorted(os.listdir(root), reverse=True):
+            bin_dir = os.path.join(root, version, "bin")
+            for name in names:
+                exe = os.path.join(bin_dir, name + (".exe"
+                                                    if os.name == "nt" else ""))
+                if os.path.isfile(exe):
+                    return bin_dir, exe
+    return "", ""
+
+
+def build_engine():
+    """Configure and build libsiril.so with the NDK, out of tree."""
+    ndk = os.environ.get("ANDROID_NDK_HOME") or os.environ.get(
+        "ANDROID_NDK_ROOT") or ""
+    sdk = os.environ.get("ANDROID_HOME") or os.environ.get(
+        "ANDROID_SDK_ROOT") or ""
+    candidates = [ndk,
+                  os.path.join(sdk, "ndk", "27.2.12479018") if sdk else "",
+                  os.path.join(os.environ.get("LOCALAPPDATA", ""), "Android",
+                               "Sdk", "ndk", "27.2.12479018")]
+    ndk_root = next((c for c in candidates
+                     if c and os.path.isfile(os.path.join(
+                         c, "build", "cmake", "android.toolchain.cmake"))), "")
+    if not ndk_root:
+        raise SystemExit("NDK not found; set ANDROID_NDK_HOME or "
+                         "ANDROID_HOME (see README.md)")
+    bin_dir, cmake = _find_sdk_tool(["cmake"])
+    if not cmake:
+        raise SystemExit("cmake is not on PATH and not in the Android SDK")
+    _, ninja = _find_sdk_tool(["ninja"])
+    build = _siril_build_dir()
+    os.makedirs(build, exist_ok=True)
+    src = os.path.join(ROOT, "android", "app", "src", "main", "cpp")
+    configure = [cmake, "-S", src, "-B", build, "-G", "Ninja",
+                 "-DCMAKE_TOOLCHAIN_FILE=" + os.path.join(
+                     ndk_root, "build", "cmake", "android.toolchain.cmake"),
+                 "-DANDROID_ABI=arm64-v8a", "-DANDROID_PLATFORM=android-29",
+                 "-DCMAKE_BUILD_TYPE=Release",
+                 "-DSIRIL_DEPS_ROOT=" + DEPS]
+    if ninja:
+        configure.append("-DCMAKE_MAKE_PROGRAM=" + ninja)
+    elif not shutil.which("ninja"):
+        raise SystemExit("ninja is not on PATH and not in the Android SDK")
+    print("  " + " ".join(configure))
+    result = subprocess.run(configure)
+    if result.returncode != 0:
+        raise SystemExit("engine configure failed")
+    result = subprocess.run([cmake, "--build", build])
+    if result.returncode != 0:
+        raise SystemExit("engine build failed")
+    so = os.path.join(build, "libsiril.so")
+    if not os.path.isfile(so):
+        raise SystemExit(f"build finished but {so} is missing")
+    print(f"  {so} ({_human(os.path.getsize(so))})")
+
+
+def _find_bash():
+    found = shutil.which("bash")
+    if found:
+        return found
+    for guess in (os.path.join(os.environ.get("ProgramFiles", ""), "Git", "bin",
+                               "bash.exe"),
+                  os.path.join(os.environ.get("ProgramFiles(x86)", ""), "Git",
+                               "bin", "bash.exe"),
+                  os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs",
+                               "Git", "bin", "bash.exe")):
+        if guess and os.path.isfile(guess):
+            return guess
+    return ""
+
+
+def stage_native(run=False):
+    print("native: libraries that must be compiled with the NDK")
+    for name, cmd, note in NATIVE_STEPS:
+        print(f"\n  {name}: {note}\n    {cmd}")
+    print("\n  These need a POSIX shell with meson+cmake (Git Bash/WSL on "
+          "Windows) and NDK 27.2.12479018; deps/env.sh and deps/env.ps1 "
+          "resolve the paths from ANDROID_HOME and SIRIL_DEPS_ROOT.")
+    if not run:
+        print("  re-run with `--run` to execute them in order.")
+        return
+    for name, cmd, _ in NATIVE_STEPS:
+        print(f"\n== {name}: {cmd}")
+        if cmd == "engine":
+            build_engine()
+            continue
+        if cmd.startswith("bash "):
+            shell = _find_bash()
+            if not shell:
+                raise SystemExit("bash not found; install Git Bash (Windows) "
+                                 "or run this on Linux/macOS")
+            argv = [shell, cmd.split(" ", 1)[1]]
+        else:
+            argv = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                    "-File", cmd.split(" ", 2)[-1]]
+        result = subprocess.run(argv, cwd=ROOT)
+        if result.returncode != 0:
+            raise SystemExit(f"{name} failed (exit {result.returncode})")
+
+
+# --------------------------------------------------------------------------
+# entry point
+# --------------------------------------------------------------------------
+# Files the build genuinely needs. --check walks these so a half-finished
+# download is caught in a second instead of inside a 15-minute Gradle build.
+REQUIRED = [
+    "arm64-v8a/include/glib-2.0/glib.h",
+    "arm64-v8a/include/gtk-3.0/gtk/gtk.h",
+    "arm64-v8a/include/gsl/gsl_math.h",
+    "arm64-v8a/lib/libglib-2.0.so",
+    "arm64-v8a/lib/libcfitsio.so",
+    "arm64-v8a/lib/libraw.so",
+    "arm64-v8a/lib/libwcs.so",
+    "arm64-v8a/lib/libgtk-3.so",
+    "opencv/OpenCV-android-sdk/sdk/native/jni/OpenCVConfig.cmake",
+    "python/py/data/data/com.termux/files/usr/lib/libpython3.14.so",
+    "python/numpy/data/data/com.termux/files/usr/lib/python3.14/site-packages/numpy",
+    "python/site-fixed/requests",
+    "pure-wheels/tifffile-2026.3.3-py3-none-any.whl",
+]
+
+
+def check_tree():
+    missing = [rel for rel in REQUIRED
+               if not os.path.exists(os.path.join(DEPS, *rel.split("/")))]
+    libs = os.path.join(DEPS, "arm64-v8a", "lib")
+    found = len([n for n in os.listdir(libs) if n.endswith(".so")]) \
+        if os.path.isdir(libs) else 0
+    engine = os.path.join(DEPS, "build-siril", "libsiril.so")
+    print(f"dependency root: {DEPS}")
+    print(f"libraries      : {found} .so in arm64-v8a/lib")
+    print(f"engine         : "
+          f"{'libsiril.so present' if os.path.isfile(engine) else 'not built yet'}")
+    if missing:
+        print(f"incomplete: {len(missing)} path(s) missing", file=sys.stderr)
+        for rel in missing:
+            print(f"  missing {rel}", file=sys.stderr)
+        print("\nrun: python tools/fetch_deps.py --all", file=sys.stderr)
+        return 1
+    print("dependency tree looks complete")
+    return 0
+
+
+STAGES = {
+    "termux": stage_termux,
+    "x11": stage_x11,
+    "python": stage_python,
+    "opencv": stage_opencv,
+    "wheels": stage_wheels,
+    "pipwheel": stage_pipwheel,
+    "assemble": stage_assemble,
+}
+
+
+def main():
+    ap = argparse.ArgumentParser(
+        description=__doc__.splitlines()[0],
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="stages: " + ", ".join(list(STAGES) + ["native"]))
+    ap.add_argument("stages", nargs="*", default=[],
+                    help="termux, x11, python, opencv, wheels, assemble, "
+                         "native (default: all download stages)")
+    ap.add_argument("--all", action="store_true",
+                    help="every stage including assemble")
+    ap.add_argument("--list", action="store_true",
+                    help="print the packages that would be fetched")
+    ap.add_argument("--offline", action="store_true",
+                    help="fail instead of downloading (use deps/downloads)")
+    ap.add_argument("--refresh-index", action="store_true",
+                    help="re-download the Termux package indexes and exit")
+    ap.add_argument("--no-refresh", action="store_true",
+                    help="use the checked-in indexes instead of the live ones")
+    ap.add_argument("--run", action="store_true",
+                    help="with the native stage: execute the build scripts")
+    ap.add_argument("--check", action="store_true",
+                    help="verify an existing dependency tree and exit")
+    args = ap.parse_args()
+
+    if args.check:
+        return check_tree()
+
+    if args.list:
+        print("termux packages:",
+              len(_read_list(os.path.join(LISTS, "packages-termux.txt"))))
+        for pkg in _read_list(os.path.join(LISTS, "packages-termux.txt")):
+            print("  ", pkg)
+        print("x11 packages:")
+        for pkg in _read_list(os.path.join(LISTS, "packages-termux-x11.txt")):
+            print("  ", pkg)
+        print("python packages:")
+        for pkg in _read_list(os.path.join(LISTS, "packages-python.txt")):
+            print("  ", pkg)
+        print("opencv:", OPENCV_URL)
+        return 0
+
+    if args.refresh_index:
+        _refresh_indexes()
+        return 0
+
+    stages = args.stages or (["termux", "x11", "python", "opencv", "wheels",
+                              "pipwheel"]
+                             + (["assemble"] if args.all else []))
+    if "all" in stages:
+        stages = ["termux", "x11", "python", "opencv", "wheels", "pipwheel",
+                  "assemble"]
+
+    global _OFFLINE
+    _OFFLINE = args.offline
+
+    fetch = {s for s in stages if s in ("termux", "x11", "python")}
+    if fetch and not args.offline and not args.no_refresh:
+        _refresh_indexes(only=fetch)
+
+    for name in stages:
+        if name == "native":
+            stage_native(run=args.run)
+            continue
+        fn = STAGES.get(name)
+        if fn is None:
+            raise SystemExit(f"unknown stage: {name} "
+                             f"(known: {', '.join(list(STAGES) + ['native'])})")
+        fn()
+    return 0
+
+
+_OFFLINE = False
+
+
+def _refresh_indexes(only=None):
+    """Pull the current Termux package indexes into deps/.
+
+    The repository keeps only the newest version of every package, so the
+    checked-in indexes are a fallback: downloading always refreshes them
+    first, otherwise a perfectly valid package name resolves to a file that
+    upstream has already pruned (HTTP 404).
+    """
+    print("refreshing Termux package indexes")
+    names = set(only) if only else {"termux", "x11", "python"}
+    targets = []
+    if names & {"termux", "python"}:
+        # One main-repo index serves both the C library and Python stages.
+        targets.append((TERMUX_DIST,
+                        [os.path.join(LISTS, "termux-Packages.txt")]))
+    if "x11" in names:
+        targets.append((TERMUX_X11_DIST,
+                        [os.path.join(LISTS, "termux-x11-Packages.txt")]))
+    for base, dests in targets:
+        data = _fetch_index(base)
+        for dest in dests:
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            tmp = dest + ".tmp"
+            with open(tmp, "wb") as fh:
+                fh.write(data)
+            os.replace(tmp, dest)
+            print(f"  {os.path.basename(dest):26s} {_human(len(data))}")
+
+
+def _fetch_index(base):
+    """Download Packages.gz (falling back to the plain file) and decompress."""
+    for name, opener in (("Packages.gz", "gz"), ("Packages", None)):
+        url = f"{base}/{name}"
+        req = urllib.request.Request(url, headers=UA)
+        try:
+            with urllib.request.urlopen(req) as resp:
+                data = resp.read()
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                continue
+            raise SystemExit(f"index refresh failed: HTTP {exc.code} {url}")
+        except urllib.error.URLError as exc:
+            raise SystemExit(f"index refresh failed: {exc.reason} {url}")
+        if opener == "gz":
+            import gzip
+            data = gzip.decompress(data)
+        return data
+    raise SystemExit(f"no package index found under {base}")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -2,9 +2,9 @@
 # Download Termux aarch64 .deb packages and extract libs/headers into our prefix.
 set -e
 source "$(dirname "$0")/env.sh"
-IDX=/e/sirildeps/termux-Packages.txt
+IDX=$DEPS/termux-Packages.txt
 BASE=https://packages.termux.dev/apt/termux-main
-WORK=/e/sirildeps/termux
+WORK=$DEPS/termux
 mkdir -p "$WORK"
 
 get_filename() {

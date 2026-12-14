@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Script compatibility
+    url: https://github.com/muhd-minhaz/siril-android/blob/main/SCRIPT_COMPAT.md
+    about: Check the measured verdict for a community script before filing a bug.
+  - name: Build and contribution guide
+    url: https://github.com/muhd-minhaz/siril-android/blob/main/CONTRIBUTING.md
+    about: Setup, dependency downloads and PR expectations.
