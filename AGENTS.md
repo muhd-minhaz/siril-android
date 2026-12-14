@@ -15,7 +15,9 @@ with `sirilpy` and a pure-Python PyQt6 compatibility shim.
 - **GPLv3.** By contributing you agree to license your work under GPLv3.
 - **Do not commit generated or vendored binaries.** `deps/` (≈2 GB),
   `android/app/src/main/jniLibs/` and `android/app/build/` are ignored.
-  The dependency tree is distributed as a release asset; see README.md.
+  Git cannot take the dependency tree anyway: it contains files over GitHub's
+  100 MB limit and LFS free storage is 1 GB. It ships as the `deps-v1` release
+  asset; `python tools/bootstrap.py` restores it (see README.md).
 - **No absolute paths in tracked files.** Resolve the dependency root from
   `SIRIL_DEPS_ROOT` (CMake and `collect_libs.py` already do).
 - **Fix the environment, not individual scripts.** When a third-party script
@@ -54,6 +56,12 @@ Do not edit `android/app/src/main/jniLibs/` or `deps/` by hand; regenerate them.
 
 - `python tools/test_shim.py` — offline import/API check for the PyQt6 shim.
   Run it after any shim change; CI runs it too.
+- `python tools/gui_probe.py --repo <siril-scripts>` — offline GUI probe: builds
+  every script's widget tree against the shim with the real bundled `sirilpy`
+  (transport stubbed) and reports `PASS`/`DEPS`/`TK`/`EXIT`/`HOSTPY`/`FAIL`.
+  Needs `tools/probe-requirements.txt` installed; use the Python that has numpy
+  (`py -3.14` here). Only `FAIL` is a shim regression; `DEPS` is the known
+  package wall. Run it before touching `_shim.py`/`_compat.py` and after.
 - `python tools/script_compat_sweep.py` — device sweep over a script
   repository (see SCRIPT_COMPAT.md). Requires a connected device.
 - Kotlin/C++: no unit-test harness yet; verify by installing on a device and

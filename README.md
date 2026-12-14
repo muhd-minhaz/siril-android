@@ -85,10 +85,19 @@ $env:SIRIL_DEPS_ROOT = "D:\sirildeps"
 ```
 
 The dependency tree is distributed as a GitHub Release asset rather than
-committed here. Once it is published, a bootstrap script will unpack it and
-run `collect_libs.py` for you. Until then, rebuild it with the scripts in
-`deps/` (`termux_fetch.sh`, `termux_fetch_x11.sh`, `build_*.ps1`/`.sh`) — they
-document the exact package set.
+committed here. Restore it with:
+
+```powershell
+python tools/bootstrap.py                 # downloads the deps-v1 asset
+python tools/bootstrap.py --check         # verify an existing tree
+python tools/bootstrap.py --dest D:\sirildeps --from D:\siril-deps-arm64-v1.zip
+```
+
+The archive expands back into `deps/` (or into `--dest`, which you then point
+`SIRIL_DEPS_ROOT` at). It needs nothing but a Python interpreter: plain ZIP,
+standard library only. Building the tree from scratch instead is possible, but
+slow — the scripts (`termux_fetch.sh`, `termux_fetch_x11.sh`,
+`build_*.ps1`/`.sh`) document the exact Termux/OpenCV package set.
 
 After the prefix exists, populate the packaging folder:
 
