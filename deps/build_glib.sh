@@ -10,8 +10,8 @@ fi
 rm -rf glib-$VER glib-build
 tar xf glib-$VER.tar.xz
 meson setup glib-build glib-$VER \
-  --cross-file /e/sirildeps/android-arm64.meson.ini \
-  --native-file /e/sirildeps/native-meson.ini \
+  --cross-file $DEPS/android-arm64.meson.ini \
+  --native-file $DEPS/native-meson.ini \
   --prefix "$PREFIX" --buildtype release \
   -Dtests=false -Dintrospection=disabled -Ddocumentation=false \
   -Dman-pages=disabled -Dlibmount=disabled -Dselinux=disabled \

@@ -1,0 +1,44 @@
+name: Feature request
+description: Suggest a desktop feature, a UI improvement or script support
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Siril for Android aims to cover the full Siril feature set. If the
+        feature exists on the desktop, say where — a screenshot helps.
+  - type: textarea
+    id: what
+    attributes:
+      label: What would you like?
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why does it matter?
+      description: What are you unable to do today?
+    validations:
+      required: true
+  - type: input
+    id: desktop
+    attributes:
+      label: Desktop equivalent
+      placeholder: Siril 1.4.5 Processing → Star Processing → Deconvolution
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - UI / layout
+        - Image processing
+        - Scripting (Siril .ssf)
+        - Scripting (Python / PyQt6 shim)
+        - Build or packaging
+        - Documentation
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else

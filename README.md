@@ -53,11 +53,13 @@ compatibility sweep and [STATUS.md](STATUS.md) for the development log.
 | `android/app/src/main/assets/python-sirilpy/` | Bundled `sirilpy` client |
 | `android/app/src/main/assets/python-*.zip` | CPython stdlib, site-packages, pip and extra wheels |
 | `siril/` | Patched Siril 1.4.5 source tree |
-| `deps/` | Dependency build scripts and toolchain files |
-| `tools/` | Script sweep, shim tests, SONAME patching, helpers |
+| `deps/` | Dependency build scripts, package lists and toolchain files |
+| `tools/` | Dependency fetcher, script sweep, shim tests, SONAME patching |
 
-`deps/` binaries (about 2 GB: Termux packages, OpenCV SDK, prebuilt libs)
-and the generated `android/app/src/main/jniLibs/` are **not** in git.
+`deps/` binaries (about 2 GB: Termux packages, OpenCV SDK, prebuilt libs) and
+the generated `android/app/src/main/jniLibs/` are **not** in git;
+`python tools/fetch_deps.py` downloads them. See [CONTRIBUTING.md](CONTRIBUTING.md)
+before sending a pull request.
 
 ## Building
 
@@ -71,38 +73,51 @@ portable. Prerequisites:
 
 ### Native dependencies
 
-The CMake build expects a dependency prefix containing Termux aarch64
-libraries and headers (glib/gtk3, GSL, FFTW, cfitsio, wcslib, cairo, libraw,
-libtiff, libjpeg, libpng, exiv2, curl, lcms2, X11/xcb, harfbuzz/pango, …), the
-OpenCV Android SDK 4.10.0, and a prebuilt `libsiril.so`.
+The CMake build links against a prefix of Termux aarch64 libraries and headers
+(glib/gtk3, GSL, FFTW, cfitsio, wcslib, cairo, libraw, libtiff, libjpeg,
+libpng, exiv2, curl, lcms2, X11/xcb, harfbuzz/pango, …) plus the OpenCV Android
+SDK 4.10.0. None of that is committed — about 2 GB of prebuilt binaries — so one
+script downloads it from upstream and verifies every package against the
+SHA-256 in the checked-in Termux indexes:
 
-By default they are read from `E:/sirildeps`, matching the development
-machine. Point the build somewhere else with the `SIRIL_DEPS_ROOT`
-environment variable:
+```powershell
+python tools/fetch_deps.py             # download deps/arm64-v8a, python, opencv
+python tools/fetch_deps.py --check     # confirm the tree is complete
+```
+
+Stages can be run on their own (`termux`, `x11`, `python`, `opencv`, `wheels`,
+`pipwheel`); `--refresh-index` pulls the current Termux indexes, `--offline`
+works from what is already cached in `deps/downloads/`. Downloads are
+checksum-verified on every run, so an interrupted fetch is safe to repeat.
+
+The dependency root defaults to `<repo>/deps`. To keep it elsewhere (for
+example a faster disk), set `SIRIL_DEPS_ROOT`; `fetch_deps.py`,
+`collect_libs.py` and the CMake build all read it:
 
 ```powershell
 $env:SIRIL_DEPS_ROOT = "D:\sirildeps"
+python tools/fetch_deps.py
 ```
 
-The dependency tree is distributed as a GitHub Release asset rather than
-committed here. Restore it with:
+A few libraries are compiled locally rather than downloaded (their Termux
+builds assume a different sysroot), and the engine itself is built out of tree
+into `<deps>/build-siril`:
 
 ```powershell
-python tools/bootstrap.py                 # downloads the deps-v1 asset
-python tools/bootstrap.py --check         # verify an existing tree
-python tools/bootstrap.py --dest D:\sirildeps --from D:\siril-deps-arm64-v1.zip
+python tools/fetch_deps.py native --run
 ```
 
-The archive expands back into `deps/` (or into `--dest`, which you then point
-`SIRIL_DEPS_ROOT` at). It needs nothing but a Python interpreter: plain ZIP,
-standard library only. Building the tree from scratch instead is possible, but
-slow — the scripts (`termux_fetch.sh`, `termux_fetch_x11.sh`,
-`build_*.ps1`/`.sh`) document the exact Termux/OpenCV package set.
+That needs Git Bash with `meson` and `ninja` (`python -m pip install meson`),
+the NDK and CMake from the SDK, and it finishes with
+`<deps>/build-siril/libsiril.so`. Every path comes from `ANDROID_HOME`,
+`ANDROID_NDK_HOME` and `SIRIL_DEPS_ROOT` (`deps/env.sh` and `deps/env.ps1`), so
+no script needs editing. Re-run it whenever `siril/` sources change.
 
-After the prefix exists, populate the packaging folder:
+Then package everything the APK needs:
 
 ```powershell
-python collect_libs.py
+python tools/fetch_deps.py assemble    # python-*.zip assets + CPython jniLibs
+python collect_libs.py                 # dependency .so files from the prefix
 ```
 
 ### Build and install

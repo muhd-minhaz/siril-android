@@ -2,9 +2,9 @@
 # Download Termux x11-repo aarch64 .deb packages and extract libs/headers into our prefix.
 set -e
 source "$(dirname "$0")/env.sh"
-IDX=/e/sirildeps/termux-x11-Packages.txt
+IDX=$DEPS/termux-x11-Packages.txt
 BASE=https://packages.termux.dev/apt/termux-x11
-WORK=/e/sirildeps/termux-x11
+WORK=$DEPS/termux-x11
 mkdir -p "$WORK" "$PREFIX/lib" "$PREFIX/include"
 
 get_filename() {

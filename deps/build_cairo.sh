@@ -12,8 +12,8 @@ fetch "https://github.com/freedesktop/pixman/archive/refs/tags/pixman-0.44.2.tar
 rm -rf pixman-pixman-0.44.2 pixman-build
 tar xf pixman-0.44.2.tar.gz
 meson setup pixman-build pixman-pixman-0.44.2 \
-  --cross-file /e/sirildeps/android-arm64.meson.ini \
-  --native-file /e/sirildeps/native-meson.ini \
+  --cross-file $DEPS/android-arm64.meson.ini \
+  --native-file $DEPS/native-meson.ini \
   --prefix "$PREFIX" --buildtype release \
   -Dtests=disabled -Ddemos=disabled -Dgtk=disabled -Dlibpng=disabled
 meson compile -C pixman-build
@@ -24,8 +24,8 @@ fetch "https://github.com/freedesktop/cairo/archive/refs/tags/1.18.2.tar.gz" "ca
 rm -rf cairo-1.18.2 cairo-build
 tar xf cairo-1.18.2.tar.gz
 meson setup cairo-build cairo-1.18.2 \
-  --cross-file /e/sirildeps/android-arm64.meson.ini \
-  --native-file /e/sirildeps/native-meson.ini \
+  --cross-file $DEPS/android-arm64.meson.ini \
+  --native-file $DEPS/native-meson.ini \
   --prefix "$PREFIX" --buildtype release \
   -Dtests=disabled -Dgtk_doc=false \
   -Dxlib=disabled -Dxcb=disabled -Dquartz=disabled -Ddrm=disabled \

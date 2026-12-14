@@ -1134,27 +1134,72 @@ restore the native dependency tree (default `E:/sirildeps`, override with
   pass, force pushes and branch deletion are blocked. The owner keeps admin
   bypass; collaborators get Write access.
 
-## 2026-12-14 - dependency bundle, offline GUI probe, shim batch 5
+## 2026-12-14 - dependency fetcher, offline GUI probe, shim batch 5
 
-### Dependency tree published
+### Dependency tree is fetched, not stored
 
 The 2 GB `deps/` tree cannot live in git: it contains 19,700 files including a
 292 MB archive, GitHub rejects files over 100 MB, and LFS free storage (1 GB)
-does not cover it. It is now a release asset instead:
+does not cover it. A first attempt published it as a `deps-v1` release asset
+with `tools/bootstrap.py`; that was dropped in favour of fetching from upstream,
+because every payload is public anyway and the repository keeps the tree current
+instead of freezing one snapshot.
 
-- Release `deps-v1` -> `siril-deps-arm64-v1.zip` (804 MB, 19,584 files, plus a
-  published `.sha256`). Contents: the Termux aarch64 prefix, CPython 3.14 +
-  numpy + site-packages, the pure-Python wheels, Termux/X11 packages, the
-  OpenCV 4.10.0 Android SDK and the vendored `src/` tree. Excluded as
-  redundant: x86/x86_64 OpenCV binaries, the duplicate
-  `opencv-android-sdk.zip`, `build-siril/` output and logs.
-- `tools/bootstrap.py` restores it with nothing but a Python interpreter:
-  download, SHA-256 check, plain-ZIP extract into `deps/` (or `--dest`, to be
-  pointed at by `SIRIL_DEPS_ROOT`). `--check` validates an existing tree
-  against a short list of load-bearing files.
-- `deps/` keeps its build scripts, toolchain files and package lists in git so
-  a clone can still rebuild the tree from source; `deps/README.md` explains
-  what is tracked, what the asset adds and why.
+`tools/fetch_deps.py` (standard library only) now rebuilds `deps/` from scratch:
+
+- stages `termux`, `x11`, `python`, `opencv`, `wheels`, `pipwheel` resolve each
+  package through the checked-in Termux indexes, verify the published SHA-256,
+  cache the `.deb`/`.zip`/`.whl` in `deps/downloads/` and unpack it;
+- indexes are refreshed from
+  `packages.termux.dev` before every download, because Termux prunes old
+  versions and a stale filename is a 404 (the new X11 repo dist is `x11`, not
+  `stable`, and only serves `Packages.gz`);
+- `python` also assembles `deps/python/site-fixed` (numpy from the Termux deb
+  plus requests/urllib3/idna/certifi/packaging/charset_normalizer from
+  universal wheels), which is what `python-site.zip` is built from;
+- symlinks that Windows refuses to create are materialised as copies, so the
+  prefix resolves correctly without Developer Mode;
+- `native --run` builds GLib/GTK3, cairo/pixman, the CMake library set and
+  finally the engine into `<deps>/build-siril/libsiril.so` - the file
+  `collect_libs.py` reads, which was previously undocumented for newcomers;
+- the tracked build scripts no longer contain machine paths: `deps/env.sh` and
+  `deps/env.ps1` resolve the NDK, CMake/ninja (from the SDK CMake package or
+  `PATH`) and the dependency root from `ANDROID_HOME`, `ANDROID_NDK_HOME` and
+  `SIRIL_DEPS_ROOT`, and pick the right NDK prebuilt directory per host;
+- `assemble` regenerates `python-{stdlib,site,pip,extra}.zip` and the CPython
+  `jniLibs`; `--check` validates an existing tree in a second;
+- `SIRIL_DEPS_ROOT` moves the whole tree, matching CMake and `collect_libs.py`.
+
+Verified: `--check` passes against the full local tree (160 `.so` plus
+`libsiril.so`); the engine configure command it runs (
+`cmake -S android/app/src/main/cpp -B <deps>/build-siril -G Ninja` with the
+NDK 27.2 toolchain and `-DSIRIL_DEPS_ROOT`) completes against the current tree;
+the gsl package round-trips download -> checksum -> extract -> prefix merge;
+a corrupted checksum is rejected and removed; `stage_python` + `stage_assemble`
+produce all four `python-*.zip` assets into a scratch directory.
+
+`deps/` keeps its build scripts, toolchain files, package lists and source
+wheels in git, and `deps/README.md` explains what is tracked and what is
+downloaded.
+
+### Contributor entry points
+
+- `CONTRIBUTING.md`: prerequisites, the five-command build, what CI does and
+  does not check, PR expectations, where to work, good first issues.
+- `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1), a pull request template and
+  bug/feature issue templates. The repository health page went from 42% to
+  complete except for a security policy.
+- `SECURITY.md` covers private vulnerability reporting and scopes the areas that
+  matter for a native app with a bundled Python runtime; Dependabot checks
+  `actions/*` versions monthly.
+- Branch protection: `pyqt6-shim` stays the only required check, `main` must be
+  up to date, conversations must be resolved, force pushes and deletion are
+  blocked, and required approvals were raised from 0 to 1 (the owner keeps the
+  admin bypass). A `pyqt6-shim-314` job now tests the shim on CPython 3.14,
+  which is what the APK ships.
+- The stray `gitattributes` file (a generic Unity/LFS template, inert without
+  the leading dot and wrong for this repo) was removed; `.gitattributes` keeps
+  binary markers and LF for text.
 
 ### Offline GUI probe
 
