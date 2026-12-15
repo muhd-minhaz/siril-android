@@ -14,7 +14,7 @@ python tools/fetch_deps.py --check    # verify an existing tree
 | File | Purpose |
 |---|---|
 | `android-arm64.cmake` | CMake toolchain file for the NDK build |
-| `android-arm64.meson.ini` | Meson cross file for meson-based libraries |
+| `android-arm64.meson.ini.in` | Meson cross file template; `deps/env.sh` renders it to `android-arm64.meson.ini` (git-ignored) from the environment |
 | `native-meson.ini` | Native (host) meson file used to build tools |
 | `packages-termux.txt` | Termux packages that make up `deps/arm64-v8a` |
 | `packages-termux-x11.txt` | Additional packages from the Termux X11 repo (GTK3) |

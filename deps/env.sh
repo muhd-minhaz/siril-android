@@ -68,3 +68,30 @@ export CXXFLAGS="$TARGETFLAGS -O2 -fPIC -I$PREFIX/include"
 export LDFLAGS="$TARGETFLAGS -L$PREFIX/lib"
 export PKG_CONFIG_PATH=$PREFIX/lib/pkgconfig
 mkdir -p "$SRCDIR" "$PREFIX"
+
+# --- meson cross file -------------------------------------------------------
+# Meson cannot read environment variables from a cross file, so the tracked
+# template (android-arm64.meson.ini.in) is rendered here every time this file
+# is sourced. The result lives inside the dependency root, not in git.
+_winpath() {
+  if command -v cygpath >/dev/null 2>&1; then
+    cygpath -m "$1"
+  else
+    printf '%s' "$1"
+  fi
+}
+
+_render_cross_file() {
+  _tpl="$DEPS/android-arm64.meson.ini.in"
+  _out="$DEPS/android-arm64.meson.ini"
+  [ -f "$_tpl" ] || return 0
+  _tc="$(_winpath "$TOOLCHAIN")"
+  _pfx="$(_winpath "$PREFIX")"
+  sed -e "s|@NDK_TOOLCHAIN@|$_tc|g" \
+      -e "s|@DEPS_PREFIX@|$_pfx|g" \
+      -e "s|@API@|$API|g" \
+      -e "s|@EXE@|$_exe|g" \
+      "$_tpl" > "$_out.tmp" && mv "$_out.tmp" "$_out"
+}
+
+_render_cross_file

@@ -1133,7 +1133,6 @@ restore the native dependency tree (default `E:/sirildeps`, override with
 - `main` is protected: pull request required, the `pyqt6-shim` check must
   pass, force pushes and branch deletion are blocked. The owner keeps admin
   bypass; collaborators get Write access.
-
 ## 2026-12-14 - dependency fetcher, offline GUI probe, shim batch 5
 
 ### Dependency tree is fetched, not stored
@@ -1264,3 +1263,35 @@ Not yet re-verified on hardware: the device was offline for this batch. Hot-push
 Sequence_Deleter, Umbra_Isochromatic_Stretch, osc-multi-night-stacking,
 AutoStretch_Preview and CosmicClarity_Denoise when it reconnects. The Python
 extraction marker was bumped to `.python_v33`.
+
+## 2026-12-15 - fresh-clone defaults
+
+### Fresh-clone defaults
+
+A fresh clone needs no environment variables for the documented path:
+
+- `collect_libs.py` defaults `SIRIL_DEPS_ROOT` to `<repo>/deps` (was
+  `E:\sirildeps`), finds the NDK's `llvm-readelf` dynamically per host, and
+  now copies `libomp.so` from the NDK's clang runtime. The engine is linked
+  with `-fopenmp`, so `libsiril.so` needs the OpenMP runtime, but it is not in
+  the Termux prefix: on a fresh clone `collect_libs.py` reported it `MISSING`
+  and the existing `jniLibs` only had it from an older manual copy. Verified:
+  88 libraries copied, nothing missing;
+- the engine `CMakeLists.txt` defaults `SIRIL_DEPS_ROOT` to `<repo>/deps`
+  (was `E:/sirildeps`), matching `tools/fetch_deps.py`;
+- the meson cross file is now the tracked template
+  `deps/android-arm64.meson.ini.in`; `deps/env.sh` renders the real
+  `android-arm64.meson.ini` into the dependency root from `ANDROID_HOME`,
+  `ANDROID_NDK_HOME` and `SIRIL_DEPS_ROOT` (it is git-ignored). Previously it
+  pointed at a fixed NDK path and `E:/sirildeps`, so the native step failed for
+  anyone else;
+- the dev helpers (`parse_termux.py`, `gen_stubs.py`, `classify_symbols.py`,
+  `check_needed.py`, `check_cxx_compat.py`, `trim_sources.py`,
+  `tools/extract_ui_spec.py`) are repo-relative and run from any directory.
+  `git grep` for `E:/sirildeps`, `E:\Siril` or `C:\Users` in code and tooling is
+  now empty; only the historical log in `STATUS.md`/`PLAN.md` mentions them.
+
+`check_needed.py` also flagged `libpy__curses_panel...so -> libpanelw.so.6`,
+which is absent from the Termux `ncurses` package we fetch. That module backs
+`curses.panel` only and is not loaded by Siril or the script host; noting it
+for a future cleanup rather than papering over it.

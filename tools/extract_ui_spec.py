@@ -12,8 +12,9 @@ import os
 import re
 import xml.etree.ElementTree as ET
 
-SRC = r"E:\Siril Android Port\siril\src\gui\uifiles"
-OUT = r"E:\Siril Android Port\android\app\src\main\assets\ui"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SRC = os.path.join(ROOT, "siril", "src", "gui", "uifiles")
+OUT = os.path.join(ROOT, "android", "app", "src", "main", "assets", "ui")
 
 
 def props(e):
