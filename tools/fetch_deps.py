@@ -774,9 +774,15 @@ def build_engine():
 
 
 def _find_bash():
-    found = shutil.which("bash")
-    if found:
-        return found
+    """Locate the POSIX shell used by the native build steps.
+
+    Git Bash is preferred over WSL. `C:\\Windows\\System32\\bash.exe` is the WSL
+    stub: it sits on every PATH, so `shutil.which("bash")` finds it even when no
+    distro is installed, and its `/mnt/...` path translation breaks the
+    meson/NDK steps. A per-user Git (PortableGit unpacked to
+    `%LOCALAPPDATA%\\Programs\\Git`, the only option for standard users who
+    cannot elevate) is checked last because it is not on PATH by default.
+    """
     for guess in (os.path.join(os.environ.get("ProgramFiles", ""), "Git", "bin",
                                "bash.exe"),
                   os.path.join(os.environ.get("ProgramFiles(x86)", ""), "Git",
@@ -785,7 +791,7 @@ def _find_bash():
                                "Git", "bin", "bash.exe")):
         if guess and os.path.isfile(guess):
             return guess
-    return ""
+    return shutil.which("bash") or ""
 
 
 def stage_native(run=False):
