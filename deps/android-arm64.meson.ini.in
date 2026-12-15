@@ -1,0 +1,27 @@
+# Meson cross file for the Android arm64-v8a build.
+#
+# This is a template: deps/env.sh substitutes the placeholders and writes
+# deps/android-arm64.meson.ini (git-ignored) every time it is sourced, so no
+# machine-specific path is tracked and SIRIL_DEPS_ROOT / ANDROID_HOME are
+# honoured. Do not edit the generated file - edit this one.
+[binaries]
+c = '@NDK_TOOLCHAIN@/bin/clang@EXE@'
+cpp = '@NDK_TOOLCHAIN@/bin/clang++@EXE@'
+ar = '@NDK_TOOLCHAIN@/bin/llvm-ar@EXE@'
+strip = '@NDK_TOOLCHAIN@/bin/llvm-strip@EXE@'
+ranlib = '@NDK_TOOLCHAIN@/bin/llvm-ranlib@EXE@'
+pkg-config = 'pkg-config'
+
+[properties]
+needs_exe_wrapper = true
+pkg_config_libdir = '@DEPS_PREFIX@/lib/pkgconfig'
+c_args = ['--target=aarch64-linux-android@API@', '--sysroot=@NDK_TOOLCHAIN@/sysroot', '-O2']
+cpp_args = ['--target=aarch64-linux-android@API@', '--sysroot=@NDK_TOOLCHAIN@/sysroot', '-O2']
+c_link_args = ['--target=aarch64-linux-android@API@', '--sysroot=@NDK_TOOLCHAIN@/sysroot', '-L@DEPS_PREFIX@/lib']
+cpp_link_args = ['--target=aarch64-linux-android@API@', '--sysroot=@NDK_TOOLCHAIN@/sysroot', '-L@DEPS_PREFIX@/lib']
+
+[host_machine]
+system = 'android'
+cpu_family = 'aarch64'
+cpu = 'aarch64'
+endian = 'little'

@@ -1,29 +1,56 @@
 """Copy every native library libsiril.so needs into the APK's jniLibs folder.
 
 Paths are resolved from environment variables so the helper works on any
-machine:
+machine, and default to the checkout itself:
 
-    SIRIL_DEPS_ROOT  default E:\\sirildeps            (Termux/OpenCV prefix)
+    SIRIL_DEPS_ROOT  default <repo>/deps             (Termux/OpenCV prefix)
     ANDROID_HOME     default %LOCALAPPDATA%\\Android\\Sdk  (for llvm-readelf)
     SIRIL_ABI        default arm64-v8a
 
 Run it after building libsiril.so and before `gradlew assembleDebug`.
 """
+import glob
 import os
 import subprocess
 import shutil
 import sys
 
-DEPS_ROOT = os.environ.get("SIRIL_DEPS_ROOT", r"E:\sirildeps")
-ABI = os.environ.get("SIRIL_ABI", "arm64-v8a")
 PROJECT = os.path.dirname(os.path.abspath(__file__))
 
-SDK = os.environ.get("ANDROID_HOME") or os.environ.get("LOCALAPPDATA", "") + r"\Android\Sdk"
-NDK = os.environ.get("ANDROID_NDK_HOME", os.path.join(
-    SDK, "ndk", "27.2.12479018"))
-READELF = os.path.join(NDK, "toolchains", "llvm", "prebuilt",
-                       "windows-x86_64" if os.name == "nt" else "linux-x86_64",
-                       "bin", "llvm-readelf.exe" if os.name == "nt" else "llvm-readelf")
+DEPS_ROOT = os.environ.get("SIRIL_DEPS_ROOT", os.path.join(PROJECT, "deps"))
+ABI = os.environ.get("SIRIL_ABI", "arm64-v8a")
+
+SDK = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT") \
+    or os.path.join(os.environ.get("LOCALAPPDATA", ""), "Android", "Sdk")
+NDK = os.environ.get("ANDROID_NDK_HOME") or os.environ.get("ANDROID_NDK_ROOT") \
+    or os.path.join(SDK, "ndk", "27.2.12479018")
+
+
+def find_readelf(ndk):
+    """Pick the NDK's llvm-readelf for this host (windows/linux/darwin)."""
+    exe = "llvm-readelf.exe" if os.name == "nt" else "llvm-readelf"
+    pattern = os.path.join(ndk, "toolchains", "llvm", "prebuilt", "*", "bin", exe)
+    found = sorted(glob.glob(pattern))
+    if found:
+        return found[0]
+    return os.path.join(ndk, "toolchains", "llvm", "prebuilt",
+                        "windows-x86_64" if os.name == "nt" else "linux-x86_64",
+                        "bin", exe)
+
+
+def find_ndk_libomp(ndk):
+    """The aarch64 OpenMP runtime shipped with the NDK's clang.
+
+    libsiril.so links it (the engine is compiled with -fopenmp), but it is
+    not part of the Termux prefix fetched into deps/.
+    """
+    pattern = os.path.join(ndk, "toolchains", "llvm", "prebuilt", "*", "lib",
+                           "clang", "*", "lib", "linux", "aarch64", "libomp.so")
+    found = sorted(glob.glob(pattern))
+    return found[-1] if found else ""
+
+
+READELF = find_readelf(NDK)
 
 PREFIX_LIB = os.path.join(DEPS_ROOT, ABI, "lib")
 OUT = os.path.join(PROJECT, "android", "app", "src", "main",
@@ -63,6 +90,11 @@ for f in os.listdir(PREFIX_LIB):
     if s:
         by_name.setdefault(s, p)
     by_name.setdefault(os.path.basename(os.path.realpath(p)), p)
+
+# libomp.so comes from the NDK, not the Termux prefix.
+ndk_omp = find_ndk_libomp(NDK)
+if ndk_omp:
+    by_name.setdefault("libomp.so", ndk_omp)
 
 os.makedirs(OUT, exist_ok=True)
 queue = [(n, SIRIL) for n in readelf(SIRIL)[0]]

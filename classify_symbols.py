@@ -1,7 +1,11 @@
-import os, re, sys
+"""Split missing symbols into variables and functions using the Siril headers."""
+import os
+import re
 
-root = r"E:\Siril Android Port\siril\src"
-missing = [l.strip() for l in open(r"E:\sirildeps\missing-symbols.txt") if l.strip()]
+ROOT = os.path.dirname(os.path.abspath(__file__))
+DEPS = os.environ.get("SIRIL_DEPS_ROOT", os.path.join(ROOT, "deps"))
+root = os.path.join(ROOT, "siril", "src")
+missing = [l.strip() for l in open(os.path.join(DEPS, "missing-symbols.txt")) if l.strip()]
 headers = []
 for dp, dn, fn in os.walk(root):
     for f in fn:
@@ -33,6 +37,7 @@ for sym in missing:
         functions.append(sym)
 
 print("VARIABLES (%d):" % len(variables))
-for v in variables: print("  " + v)
+for v in variables:
+    print("  " + v)
 print("FUNCTIONS (%d)" % len(functions))
-open(r"E:\sirildeps\stub-functions.txt", "w").write("\n".join(functions))
+open(os.path.join(DEPS, "stub-functions.txt"), "w").write("\n".join(functions))

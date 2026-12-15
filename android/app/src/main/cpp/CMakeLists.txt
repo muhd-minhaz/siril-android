@@ -15,10 +15,13 @@ set(SIRIL_SRC  ${SIRIL_ROOT}/src)
 
 # Dependency prefix (Termux packages extracted here, see deps/). Override with
 # the SIRIL_DEPS_ROOT environment variable, or pass -DSIRIL_DEPS_ROOT=... .
+# The default is the checkout's own deps/ directory, which is what
+# tools/fetch_deps.py populates.
+get_filename_component(_repo_root "${CMAKE_CURRENT_SOURCE_DIR}/../../../../.." ABSOLUTE)
 if(DEFINED ENV{SIRIL_DEPS_ROOT})
     set(SIRIL_DEPS_ROOT "$ENV{SIRIL_DEPS_ROOT}" CACHE PATH "Native dependency root")
 else()
-    set(SIRIL_DEPS_ROOT "E:/sirildeps" CACHE PATH "Native dependency root")
+    set(SIRIL_DEPS_ROOT "${_repo_root}/deps" CACHE PATH "Native dependency root")
 endif()
 
 set(DEPS_PREFIX "${SIRIL_DEPS_ROOT}/${ANDROID_ABI}"

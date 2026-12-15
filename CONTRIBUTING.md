@@ -38,7 +38,10 @@ fails in a strange way. Everything it downloads is checked against the SHA-256
 in the checked-in Termux indexes, and cached in `deps/downloads/`.
 
 Set `SIRIL_DEPS_ROOT` to keep the 2 GB out of the checkout; the fetcher,
-`collect_libs.py` and CMake all honour it.
+`collect_libs.py` and CMake all honour it. A fresh clone needs no environment
+variables: the defaults are `<repo>/deps` and the Android SDK/NDK on your
+machine, and every build script resolves its paths from `ANDROID_HOME`,
+`ANDROID_NDK_HOME` and `SIRIL_DEPS_ROOT`.
 
 ## Before you open a pull request
 

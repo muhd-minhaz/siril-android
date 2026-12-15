@@ -1,7 +1,28 @@
-import os, subprocess
+"""Check that every NEEDED library in jniLibs resolves within the bundle."""
+import glob
+import os
+import subprocess
 
-RE = r"C:\Users\Minhaz\AppData\Local\Android\Sdk\ndk\27.2.12479018\toolchains\llvm\prebuilt\windows-x86_64\bin\llvm-readelf.exe"
-JNI = r"E:\Siril Android Port\android\app\src\main\jniLibs\arm64-v8a"
+ROOT = os.path.dirname(os.path.abspath(__file__))
+ABI = os.environ.get("SIRIL_ABI", "arm64-v8a")
+JNI = os.path.join(ROOT, "android", "app", "src", "main", "jniLibs", ABI)
+
+
+def _find_ndk():
+    sdk = (os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
+           or os.path.join(os.environ.get("LOCALAPPDATA", ""), "Android", "Sdk"))
+    return (os.environ.get("ANDROID_NDK_HOME") or os.environ.get("ANDROID_NDK_ROOT")
+            or os.path.join(sdk, "ndk", "27.2.12479018"))
+
+
+def _find_tool(name):
+    exe = name + (".exe" if os.name == "nt" else "")
+    hits = sorted(glob.glob(os.path.join(_find_ndk(), "toolchains", "llvm",
+                                         "prebuilt", "*", "bin", exe)))
+    return hits[0] if hits else exe
+
+
+RE = _find_tool("llvm-readelf")
 SYSTEM = {
  "liblog.so","libandroid.so","libm.so","libdl.so","libc.so","libmediandk.so",
  "libGLESv2.so","libEGL.so","libjnigraphics.so","libc++_shared.so","libz.so",
