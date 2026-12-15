@@ -1295,3 +1295,99 @@ A fresh clone needs no environment variables for the documented path:
 which is absent from the Termux `ncurses` package we fetch. That module backs
 `curses.panel` only and is not loaded by Siril or the script host; noting it
 for a future cleanup rather than papering over it.
+
+## 2026-12-16 - shim batch 5 verified on hardware
+
+Device: POCO 22101320G (redwood), Android 14, arm64-v8a, 1080x2400, 8 cores.
+
+### Connection
+
+Wireless debugging finally paired once AP/client isolation stopped blocking
+unicast TCP (`adb pair 192.168.1.108:43433` succeeded; earlier attempts failed
+with `protocol fault (couldn't read status message)` because the phone was
+unreachable - its mDNS advertisement arrived but `ping`/`Test-NetConnection`
+failed and there was no ARP entry). Remember that the pairing port is **not**
+the connect port: after pairing, `adb mdns services` re-advertised the phone on
+a different port, and that is the one `adb connect` accepts. The port rotates
+between sessions.
+
+### Install and engine
+
+- Uninstalled first so `MainActivity` re-extracted the Python assets from the
+  APK rather than reusing the old tree (`primaryCpuAbi=arm64-v8a`).
+- Engine banner, file-type list, CWD, color management and ICC all print;
+  `Parallel processing enabled: using 8 logical processors.`
+- The installed `PyQt6/_shim.py` and `_compat.py` SHA-256 (read via `run-as`)
+  match the workspace files, so batch 5 was actually exercised.
+
+### Script checks
+
+Each script was launched through a generated `.ssf` (`requires 1.4.0` +
+`pyscript <path>`) passed to the `--es script` test hook, so no UI tapping and
+no shell quoting problems:
+
+| Script | Result |
+|---|---|
+| `processing/Lighthouse.py` | full PyQt6 GUI renders |
+| `utility/AutoStretch_Preview.py` | GUI + card dialog "No image is currently open in Siril." |
+| `utility/Sequence_Deleter.py` | GUI title bar, sequence dropdown, both buttons |
+| `preprocessing/osc-multi-night-stacking-v1.2.py` | GUI panel plus a shim-rendered modal `QMessageBox` ("New version available") drawn over a dimmed card |
+| `processing/Umbra_Isochromatic_Stretch.py` | GUI loads; script reports "Failed to retrieve pixel data - no FITS image" (no image loaded - expected) |
+| `processing/CosmicClarity_Native.py` | fail-fast: "astropy cannot be installed on Android..." (package wall - expected). `CosmicClarity_Denoise` was renamed upstream to `CosmicClarity_Native`. |
+
+No shim regressions: every failure was either "no image loaded" or a missing
+binary-only package, both of which already behave as designed.
+
+### Full processing pipeline
+
+The engine was also exercised end to end on the phone's CPU, not just the
+script host: 12 synthetic 512x384 16-bit frames (`70` Gaussian stars, per-frame
+jitter of a few pixels), driven by a `.ssf`:
+
+```
+convert light -out=seq_
+cd .../seq_
+register light_
+convert r_light -out=aligned
+cd .../seq_/aligned
+stack r_light_ rej 3 3 -norm=addscale -out=result
+```
+
+- `convert` 12/12, `register` **12 registered, 0 failed**, 68 detected stars
+  and 67 pair matches per frame, FWHM 2.14 px;
+- `stack` with winsorized sigma clipping combined 12 images, rejection 0.29 %,
+  result 32-bit 512x384. `stat` then reported Mean 33756.1, Median 33728.0,
+  Sigma 497.1, bgnoise 10.7; `savejpg` at quality 95 wrote a correct,
+  well-aligned star field.
+
+Two things to know when scripting this on 1.4:
+
+- `convert basename -out=prefix` now writes into a **subdirectory** named
+  `prefix`, keeping the input basename (`light_00001.fit`), so the sequence
+  lives one level down: `cd <dir>/<prefix>` before `register`/`stack`.
+- `stack` refuses a sequence whose registration used rotation/scale ("detected
+  registration data ... more than simple shifts"); `-transf=shift` would fix it
+  but needs `HAVE_CV44`, and this build has no OpenCV. Converting the `r_*`
+  frames into their own directory and stacking that works. Also keep input
+  bit depths uniform: mixing 16-bit source frames with 32-bit registered ones
+  fails with "input images have different precision".
+
+### Cleanup and test hooks
+
+Removed `files/scripts/testbatch`, all of `/data/local/tmp`, stale
+`files/shm/*.sock` and pip temp files. `/data/local/tmp` is empty and
+`files/scripts` holds only the bundled `.ssf` scripts.
+
+`adb shell am start ... --es cmd "pyscript /path/x.py"` loses the argument
+(adb splits it); use a script file plus `--es script <path>` instead.
+
+### Host note
+
+Local `git fetch`/`push` were broken on this machine because
+`C:\Program Files\Git\ucrt64\libexec\git-core` is corrupted on disk:
+`git-remote-https.exe` dies with `STATUS_DLL_INIT_FAILED` (0xC0000142) while
+`git.exe` still works, and the directory itself reports "The file or directory
+is corrupted and unreadable". A system reinstall needs elevation; until then a
+portable **MinGit 2.56.1** unpacked under `%TEMP%\opencode\mingit` works and was
+used to fetch `9736220` and push the branch for this note. The system install
+should still be repaired and the disk checked (`chkdsk`).
