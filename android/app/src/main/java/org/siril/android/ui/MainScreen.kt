@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -221,11 +222,21 @@ fun SirilMainScreen(
     // Share of the portrait area given to the image; the right pane gets the
     // rest. Dragged with the divider between the two halves.
     var splitFraction by remember { mutableFloatStateOf(0.42f) }
-    // With the keyboard open the script browser needs most of the remaining
-    // height, otherwise the search box and results are buried under the IME.
-    val panelSplit = if (postDialog == "app.preferences" && focusScriptsInPrefs &&
-        org.siril.android.ImeState.visible
-    ) 0.88f else splitFraction
+    // panelSplit is the *image*'s share of the portrait split, so typing in the
+    // script browser has to shrink the image, not the docked pane: with the old
+    // 0.88 the pane kept 12% of the height and the search field plus results
+    // disappeared under the keyboard. The image is hidden entirely while
+    // filtering scripts - a strip of preview is useless and its zoom controls
+    // end up clipped.
+    val keyboardInScriptBrowser = postDialog == "app.preferences" &&
+        focusScriptsInPrefs && org.siril.android.ImeState.visible
+    // The image gets a negligible share (weight 0 is rejected by Compose).
+    val panelSplit = if (keyboardInScriptBrowser) 0.001f else splitFraction
+    // Hiding the app bar and the display tools only pays off where the IME
+    // really starves the layout: always in landscape (the keyboard takes over
+    // half the window), or over the script browser in portrait.
+    val imeSqueezed = org.siril.android.ImeState.visible &&
+        (isLandscape || keyboardInScriptBrowser)
     var areaHeightPx by remember { mutableIntStateOf(0) }
     // Background extraction sample points (image coords) shown as boxes.
     var backgroundSamples by remember { mutableStateOf(emptyList<Pair<Int, Int>>()) }
@@ -432,16 +443,27 @@ fun SirilMainScreen(
             Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.displayCutout)
+                // The window is edge-to-edge (decorFitsSystemWindows=false), so
+                // the IME never resizes it: without this the bottom of the UI,
+                // including docked dialogs and the command bar, stays behind the
+                // keyboard.
+                .imePadding()
         ) {
-            HeaderBar(
-                controller = controller,
-                menus = menus,
-                fileMenu = fileMenu,
-                scriptMenu = scriptMenu,
-                onAction = ::action,
-                onTogglePanels = { panelOpen = !panelOpen }
-            )
-            HorizontalDivider()
+            // The soft keyboard takes up to two thirds of a landscape window.
+            // While it is open the app bar is dead weight - the user is typing,
+            // not picking menu items - so hide it and give the focused field and
+            // its results the space.
+            if (!imeSqueezed) {
+                HeaderBar(
+                    controller = controller,
+                    menus = menus,
+                    fileMenu = fileMenu,
+                    scriptMenu = scriptMenu,
+                    onAction = ::action,
+                    onTogglePanels = { panelOpen = !panelOpen }
+                )
+                HorizontalDivider()
+            }
 
         if (isLandscape) {
             // Desktop layout: the image gets the left half; the right half is
@@ -536,25 +558,30 @@ fun SirilMainScreen(
                         onRoiChanged = { psfRoi = it },
                         modifier = Modifier.weight(1f).fillMaxWidth()
                     )
-                    DisplayDock(
-                        controller = controller,
-                        minValue = minValue,
-                        maxValue = maxValue,
-                        displayMode = displayMode,
-                        viewMode = viewMode,
-                        onViewMode = { mode ->
-                            viewMode = mode
-                            controller.appendLog("Display mode: ${viewModeLabels.getOrElse(mode) { "Linear" }}")
-                            controller.setDisplayMode(mode)
-                        },
-                        onMin = { minValue = it },
-                        onMax = { maxValue = it },
-                        onMode = { displayMode = it },
-                        onZoom = { zoom = (zoom * it).coerceIn(0.1f, 16f) },
-                        onResetZoom = { zoom = 1f },
-                        onOpenSequences = { rightTab = 1; panelOpen = true },
-                        onAction = ::action
-                    )
+                    // The keyboard eats most of the window: the display tools
+                    // are not needed while typing and would squeeze the editor
+                    // (log + command bar, or the script search results).
+                    if (!imeSqueezed) {
+                        DisplayDock(
+                            controller = controller,
+                            minValue = minValue,
+                            maxValue = maxValue,
+                            displayMode = displayMode,
+                            viewMode = viewMode,
+                            onViewMode = { mode ->
+                                viewMode = mode
+                                controller.appendLog("Display mode: ${viewModeLabels.getOrElse(mode) { "Linear" }}")
+                                controller.setDisplayMode(mode)
+                            },
+                            onMin = { minValue = it },
+                            onMax = { maxValue = it },
+                            onMode = { displayMode = it },
+                            onZoom = { zoom = (zoom * it).coerceIn(0.1f, 16f) },
+                            onResetZoom = { zoom = 1f },
+                            onOpenSequences = { rightTab = 1; panelOpen = true },
+                            onAction = ::action
+                        )
+                    }
                 }
             }
         } else {
@@ -661,25 +688,30 @@ fun SirilMainScreen(
                         onRoiChanged = { psfRoi = it },
                         modifier = Modifier.weight(1f).fillMaxWidth()
                     )
-                    DisplayDock(
-                        controller = controller,
-                        minValue = minValue,
-                        maxValue = maxValue,
-                        displayMode = displayMode,
-                        viewMode = viewMode,
-                        onViewMode = { mode ->
-                            viewMode = mode
-                            controller.appendLog("Display mode: ${viewModeLabels.getOrElse(mode) { "Linear" }}")
-                            controller.setDisplayMode(mode)
-                        },
-                        onMin = { minValue = it },
-                        onMax = { maxValue = it },
-                        onMode = { displayMode = it },
-                        onZoom = { zoom = (zoom * it).coerceIn(0.1f, 16f) },
-                        onResetZoom = { zoom = 1f },
-                        onOpenSequences = { rightTab = 1; panelOpen = true },
-                        onAction = ::action
-                    )
+                    // The keyboard eats most of the window: the display tools
+                    // are not needed while typing and would squeeze the editor
+                    // (log + command bar, or the script search results).
+                    if (!imeSqueezed) {
+                        DisplayDock(
+                            controller = controller,
+                            minValue = minValue,
+                            maxValue = maxValue,
+                            displayMode = displayMode,
+                            viewMode = viewMode,
+                            onViewMode = { mode ->
+                                viewMode = mode
+                                controller.appendLog("Display mode: ${viewModeLabels.getOrElse(mode) { "Linear" }}")
+                                controller.setDisplayMode(mode)
+                            },
+                            onMin = { minValue = it },
+                            onMax = { maxValue = it },
+                            onMode = { displayMode = it },
+                            onZoom = { zoom = (zoom * it).coerceIn(0.1f, 16f) },
+                            onResetZoom = { zoom = 1f },
+                            onOpenSequences = { rightTab = 1; panelOpen = true },
+                            onAction = ::action
+                        )
+                    }
                 }
             }
         }
