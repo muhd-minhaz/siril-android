@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -90,6 +89,7 @@ fun SirilDialogFrame(
     actions: @Composable () -> Unit = {},
     wide: Boolean = false,
     closeLabel: String = "Close",
+    hideHeader: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val config = LocalConfiguration.current
@@ -108,22 +108,24 @@ fun SirilDialogFrame(
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.surface)
         ) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .padding(start = 10.dp, end = 2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f))
-                TextButton(
-                    onClick = onClose,
-                    modifier = Modifier.height(32.dp),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                ) { Text("×", fontSize = 15.sp) }
+            if (!hideHeader) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .padding(start = 10.dp, end = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f))
+                    TextButton(
+                        onClick = onClose,
+                        modifier = Modifier.height(32.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    ) { Text("×", fontSize = 15.sp) }
+                }
+                HorizontalDivider()
             }
-            HorizontalDivider()
             Box(Modifier.weight(1f).fillMaxWidth().padding(8.dp)) { content() }
             HorizontalDivider()
             Row(
@@ -665,10 +667,19 @@ fun PreferencesDialog(
         }
     }
 
+    // In landscape the soft keyboard leaves roughly a third of the window, so
+    // the frame's title bar would take the space the result list needs. Drop it
+    // (and the status line) while typing; Cancel still closes the dialog.
+    val prefsConfig = LocalConfiguration.current
+    val compactScriptSearch = focusScripts &&
+        prefsConfig.orientation == Configuration.ORIENTATION_LANDSCAPE &&
+        org.siril.android.ImeState.visible
+
     SirilDialogFrame(
         title = "Preferences",
         onClose = onClose,
         closeLabel = "Cancel",
+        hideHeader = compactScriptSearch,
         actions = {
             TextButton(onClick = { downloadSelected() }, enabled = selected.isNotEmpty()) {
                 Text("Add selected", fontSize = 11.sp)
@@ -676,9 +687,9 @@ fun PreferencesDialog(
         }
     ) {
         if (focusScripts) {
-            // With the soft keyboard open the docked pane is short: keep the
-            // search field and results visible and drop the other sections.
-            Column(Modifier.fillMaxSize().imePadding()) {
+            // The root layout already applies imePadding(), so the pane sits
+            // above the keyboard: just keep the search field and the results.
+            Column(Modifier.fillMaxSize()) {
                 BasicTextField(
                     value = query,
                     onValueChange = { query = it },
@@ -689,7 +700,9 @@ fun PreferencesDialog(
                         .border(1.dp, MaterialTheme.colorScheme.outline)
                         .padding(horizontal = 6.dp, vertical = 8.dp)
                 )
-                Text(status, fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (!compactScriptSearch) {
+                    Text(status, fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     ScrollableColumn(Modifier.fillMaxSize()) { ScriptRows() }
                 }

@@ -1391,3 +1391,36 @@ is corrupted and unreadable". A system reinstall needs elevation; until then a
 portable **MinGit 2.56.1** unpacked under `%TEMP%\opencode\mingit` works and was
 used to fetch `9736220` and push the branch for this note. The system install
 should still be repaired and the disk checked (`chkdsk`).
+
+## 2026-12-16 - soft keyboard layout in the script browser
+
+Reported: tapping the search box in **Get Scripts** opened the keyboard over the
+search field, so neither the field nor the results could be seen.
+
+Three separate causes, all in the Compose layout:
+
+- `MainScreen` gave the **image** 88 % of the portrait split while the keyboard
+  was up (`panelSplit = 0.88f`), so the docked pane kept 12 % of the height.
+  `panelSplit` is the image's share: it now drops to ~0 while the script search
+  is open.
+- The window is edge-to-edge (`WindowCompat.setDecorFitsSystemWindows(false)`),
+  so `adjustResize` never resized it: the UI stayed at full height behind the
+  keyboard. Compose never applied an IME inset; the root column now calls
+  `imePadding()`.
+- The pane's own `imePadding()` (inside the dialog) double-counted nothing and
+  is gone; the padding now lives at the root only.
+
+On top of that, landscape leaves ~40 % of the screen above the keyboard
+(1080 - 648 px on the POCO), which cannot hold an app bar, a dialog title, the
+search field, a result list and the "Add selected" row. So while the keyboard is
+up the app bar and the display tools are hidden (`imeSqueezed`: always in
+landscape, and over the script browser in portrait), and in landscape the
+dialog's title bar and status line are dropped too, leaving the field, the
+results and the actions.
+
+Verified on the POCO (portrait and landscape): the field, the filtered results
+and "Add selected"/"Cancel" stay above the keyboard; typing `star`, `stack`,
+`osc`, `denoise` filters the list; closing the keyboard restores the app bar,
+the image and the display tools; the console command bar above the keyboard
+still executes commands (`version` reached the engine and was rejected as
+unknown, as expected). No crash in the logcat crash buffer.
