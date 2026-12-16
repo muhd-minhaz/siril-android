@@ -1,7 +1,9 @@
 # Termux packages that make up deps/python: the interpreter, its extension
-# modules and numpy. Extracted into deps/python (lib/python3.14,
-# lib/libpython3.14.so, lib/python3.14/site-packages/numpy*) by
-# `python tools/fetch_deps.py python`.
+# modules and the compiled packages scripts import (numpy, scipy,
+# onnxruntime). Extracted into deps/python (lib/python3.14,
+# lib/libpython3.14.so, lib/python3.14/site-packages/*) by
+# `python tools/fetch_deps.py python`. These three have no Android wheels on
+# PyPI, which is why they come from Termux instead.
 python
 python-static
 libc++
@@ -12,3 +14,5 @@ libopenblas
 libsqlite
 gdbm
 python-numpy
+python-scipy
+python-onnxruntime

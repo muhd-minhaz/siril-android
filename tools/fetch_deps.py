@@ -36,6 +36,7 @@ APK. See README.md ("Native dependencies") for the toolchain requirements.
 import argparse
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -73,14 +74,22 @@ PYTHON_DIRS = {
     "python": "py",
     "python-static": "pystatic",
     "python-numpy": "numpy",
+    "python-scipy": "scipy",
+    "python-onnxruntime": "onnxruntime",
     "libc++": "libcxx",
     "libopenblas": "openblas",
 }
 
-# Pure-Python packages required by the Python assets. numpy comes from the
-# Termux deb, the rest from PyPI.
+# Site-package trees extracted from Termux debs, in the order they are merged
+# into python-site.zip. These are the compiled modules that have no Android
+# wheels on PyPI; the pure-Python helpers come from PyPI below.
+TERMUX_SITE_TREES = ["numpy", "scipy", "onnxruntime"]
+
+# Pure-Python packages required by the Python assets. numpy/scipy/onnxruntime
+# come from the Termux debs, the rest from PyPI. skywrapped is the support
+# package of the SkyWrapped script; it is a plain py3-none-any wheel.
 SITE_PACKAGES = ["requests", "urllib3", "idna", "certifi", "packaging",
-                 "charset_normalizer"]
+                 "charset_normalizer", "skywrapped"]
 
 UA = {"User-Agent": "siril-android-fetch-deps/1.0"}
 
@@ -142,6 +151,17 @@ def _sha256(path):
 
 def _human(n):
     return f"{n / 1048576:.1f} MB"
+
+
+def _cache_path(filename):
+    """Cache path for an upstream file name.
+
+    Debian versions carry an epoch (``exiv2_2:0.28.9_aarch64.deb``) and
+    Windows refuses to create a file with ``:`` in its name, so illegal
+    characters are folded to ``_`` in the cache only; the URL keeps the
+    original name.
+    """
+    return os.path.join(CACHE, re.sub(r'[:*?"<>|]', "_", filename))
 
 
 def _download(url, dest, sha256="", size=None):
@@ -309,7 +329,7 @@ def stage_debs(packages, index_path, base_url, work_dir, label):
             print(f"  ! {pkg}: not in {os.path.basename(index_path)}, skipped")
             continue
         filename, sha, size = entry
-        deb = os.path.join(CACHE, os.path.basename(filename))
+        deb = _cache_path(os.path.basename(filename))
         _download(f"{base_url}/{filename}", deb, sha, size)
         downloaded += 1
         dest = os.path.join(work_dir, f"x-{pkg}")
@@ -390,7 +410,7 @@ def stage_python():
             print(f"  ! {pkg}: not in termux-Packages.txt, skipped")
             continue
         filename, sha, size = entry
-        deb = os.path.join(CACHE, os.path.basename(filename))
+        deb = _cache_path(os.path.basename(filename))
         _download(f"{TERMUX_BASE}/{filename}", deb, sha, size)
         dest = os.path.join(DEPS, "python", PYTHON_DIRS.get(pkg, pkg))
         stamp = os.path.join(dest, ".unpacked")
@@ -407,31 +427,15 @@ def stage_python():
 
 
 def stage_site():
-    """Assemble deps/python/site-fixed: numpy plus the pure-Python helpers.
+    """Assemble deps/python/site-fixed: the pure-Python helpers from PyPI.
 
-    The APK ships this directory as ``python-site.zip``, so it has to contain
-    everything ``sirilpy`` imports before it can talk to the app: numpy from
-    the Termux package, requests and its prerequisites from PyPI.
+    numpy, scipy and onnxruntime are compiled, so they are taken straight from
+    their Termux packages (TERMUX_SITE_TREES) when ``assemble_site`` builds
+    ``python-site.zip``. This directory only holds the wheels that ``sirilpy``
+    and the community scripts import before they can talk to the app.
     """
     site = os.path.join(DEPS, "python", "site-fixed")
-    numpy_site = os.path.join(DEPS, "python", "numpy", TERMUX_USR, "lib",
-                              "python3.14", "site-packages")
-    if not os.path.isdir(numpy_site):
-        raise SystemExit("deps/python/numpy is missing; run the python stage "
-                         "first")
-    copied = 0
-    for name in sorted(os.listdir(numpy_site)):
-        src = os.path.join(numpy_site, name)
-        dst = os.path.join(site, name)
-        if os.path.lexists(dst):
-            continue
-        os.makedirs(site, exist_ok=True)
-        if os.path.isdir(src):
-            shutil.copytree(src, dst, symlinks=True)
-        else:
-            shutil.copy2(src, dst)
-        copied += 1
-    print(f"site: {copied} numpy entries -> deps/python/site-fixed")
+    os.makedirs(site, exist_ok=True)
 
     wheels = _pip_download(SITE_PACKAGES, universal=True)
     unpacked = 0
@@ -596,20 +600,39 @@ def assemble_stdlib():
     return _write_zip(os.path.join(ASSETS, "python-stdlib.zip"), entries)
 
 
+SITE_SKIP_DIRS = {"__pycache__", "tests"}
+# Compiled modules stay in the archive: MainActivity replaces every
+# site-packages .so with a symlink into jniLibs, so the file (and its path)
+# has to exist before the interpreter can import it.
+SITE_SUFFIX_SKIP = (".pyc", ".a", ".o")
+
+
+def _site_tree(name):
+    """site-packages directory of an extracted Termux Python package."""
+    return os.path.join(_py_tree_root(name), "site-packages")
+
+
+def _site_roots():
+    """Trees merged into python-site.zip, in merge order.
+
+    The Termux packages come first so their copies win over anything left in
+    site-fixed from an older tree.
+    """
+    roots = [_site_tree(name) for name in TERMUX_SITE_TREES]
+    roots.append(os.path.join(DEPS, "python", "site-fixed"))
+    return [r for r in roots if os.path.isdir(r)]
+
+
 def assemble_site():
-    site_fixed = os.path.join(DEPS, "python", "site-fixed")
-    numpy_root = os.path.join(DEPS, "python", "numpy", TERMUX_USR, "lib",
-                              "python3.14", "site-packages")
+    seen = set()
     entries = []
-    if os.path.isdir(numpy_root):
-        for path in _walk_files(numpy_root, {"__pycache__", "tests"}):
-            rel = os.path.relpath(path, numpy_root).replace(os.sep, "/")
-            entries.append((path, rel))
-    if os.path.isdir(site_fixed):
-        for path in _walk_files(site_fixed, {"__pycache__"}):
-            rel = os.path.relpath(path, site_fixed).replace(os.sep, "/")
-            if any(e[1] == rel for e in entries):
+    for root in _site_roots():
+        for path in _walk_files(root, SITE_SKIP_DIRS,
+                                suffix_skip=SITE_SUFFIX_SKIP):
+            rel = os.path.relpath(path, root).replace(os.sep, "/")
+            if rel in seen:
                 continue
+            seen.add(rel)
             entries.append((path, rel))
     if not entries:
         raise SystemExit("no site-packages content found; run the download "
@@ -641,12 +664,149 @@ def assemble_pip():
     print(f"  python-pip.zip: from {os.path.basename(wheel)}")
 
 
+def _site_so_files():
+    """(path, path relative to its site-packages tree) of compiled modules.
+
+    Symlinks are skipped: onnxruntime ships ``capi/libonnxruntime.so`` as a
+    link to the Termux prefix, which does not exist on the device (the module
+    itself is monolithic, so nothing needs that link).
+    """
+    for name in TERMUX_SITE_TREES:
+        root = _site_tree(name)
+        if not os.path.isdir(root):
+            continue
+        for dirpath, _, names in os.walk(root):
+            for entry in names:
+                path = os.path.join(dirpath, entry)
+                if entry.endswith(".so") and not os.path.islink(path):
+                    rel = os.path.relpath(path, root).replace(os.sep, "/")
+                    yield path, rel
+
+
+def _module_link_name(rel, duplicates):
+    """jniLibs name MainActivity links a site-packages module to.
+
+    numpy's module basenames are unique, but scipy ships the same basename in
+    two subpackages (``optimize/_zeros`` and
+    ``optimize/cython_optimize/_zeros``) and jniLibs is flat, so colliding
+    names carry a hash of their path. MainActivity computes the same string.
+    The hash goes in the middle: Android's packaging step only takes files
+    whose name ends in ``.so``.
+    """
+    base = rel.rsplit("/", 1)[-1]
+    if base not in duplicates:
+        return "libpy_" + base
+    return "libpy_%s__%s" % (hashlib.sha1(rel.encode()).hexdigest()[:8], base)
+
+
+def _elf_needed(path):
+    """DT_NEEDED entries of a native library, without needing the NDK."""
+    from patch_sonames import needed_entries, parse_elf
+    with open(path, "rb") as fh:
+        data = fh.read()
+    parsed = parse_elf(data)
+    if not parsed:
+        return []
+    sections, segs = parsed
+    return [name for _, name in needed_entries(data, sections, segs)]
+
+
+# Provided by Android itself; bundling our own copy would shadow the platform
+# one (libc++_shared.so is the exception: nothing guarantees it is installed,
+# so the Termux copy is shipped).
+SYSTEM_LIBS = {"libc.so", "libm.so", "libdl.so", "liblog.so", "libandroid.so",
+               "libmediandk.so", "libGLESv2.so", "libEGL.so",
+               "libjnigraphics.so", "libstdc++.so"}
+
+# Stdlib extensions that cannot load on Android: Termux's ncurses ships no
+# libpanelw, so curses.panel stays an ImportError instead of failing the whole
+# packaging step.
+OPTIONAL_MODULES = {"_curses_panel"}
+
+
+def _provider_index():
+    """basename -> path for every native library the Python side can use.
+
+    The native prefix comes first, then each extracted Termux Python package
+    (py, numpy, openblas, libcxx, scipy, onnxruntime, ...), then the compiled
+    modules inside the site-packages trees, which one extension module can
+    require by plain name.
+    """
+    index = {}
+    dirs = [os.path.join(PREFIX, "lib")]
+    py = os.path.join(DEPS, "python")
+    if os.path.isdir(py):
+        for name in sorted(os.listdir(py)):
+            lib = os.path.join(py, name, TERMUX_USR, "lib")
+            if os.path.isdir(lib):
+                dirs.append(lib)
+    for directory in dirs:
+        if not os.path.isdir(directory):
+            continue
+        for entry in sorted(os.listdir(directory)):
+            path = os.path.join(directory, entry)
+            if os.path.isfile(path) and ".so" in entry:
+                index.setdefault(entry, path)
+    for path, _rel in _site_so_files():
+        index.setdefault(os.path.basename(path), path)
+    return index
+
+
+def _bundle_python_libs(modules):
+    """Copy the non-system DT_NEEDED closure of the extension modules.
+
+    numpy links libopenblas, scipy and onnxruntime pull in their own
+    libraries; none of them is part of libsiril's closure, so collect_libs.py
+    never sees them and a fresh clone would ship modules that cannot dlopen.
+    Versioned requests (libz.so.1) fall back to the unversioned library that
+    tools/patch_sonames.py rewrites them to.
+    """
+    index = _provider_index()
+    queue = []
+    for module in modules:
+        queue += [(name, os.path.basename(module))
+                  for name in _elf_needed(module)]
+    seen, copied, missing = set(), {}, []
+    while queue:
+        name, parent = queue.pop(0)
+        if name in SYSTEM_LIBS or name in seen:
+            continue
+        seen.add(name)
+        src = index.get(name)
+        target = name
+        if ".so." in name:
+            # tools/patch_sonames.py rewrites versioned requests to the
+            # unversioned library, which is the name that ends up in jniLibs
+            # (Android only packages files whose name ends in ".so").
+            base = name.split(".so.")[0] + ".so"
+            if index.get(base) is not None:
+                target, src = base, index[base]
+        if src is None:
+            if parent.split(".cpython-")[0] in OPTIONAL_MODULES:
+                continue
+            missing.append(f"{name} (needed by {parent})")
+            continue
+        if target in copied:
+            continue
+        copied[target] = src
+        queue += [(n, target) for n in _elf_needed(src)]
+    if missing:
+        raise SystemExit("unresolved DT_NEEDED for the Python extension "
+                         "modules:\n  " + "\n  ".join(sorted(missing)) +
+                         "\nadd the Termux package that provides them to "
+                         "deps/packages-*.txt")
+    for target, src in sorted(copied.items()):
+        shutil.copy2(src, os.path.join(JNI, target))
+    print(f"  jniLibs: {len(copied)} libraries for the extension modules")
+    return copied
+
+
 def assemble_jnilibs():
     """Copy libpython3.14.so and rename extension modules to libpy_*.so.
 
     Android only packages files called lib*.so from jniLibs, and the Python
-    loader in MainActivity symlinks libpy_x.so back to x.so inside
-    lib-dynload; the same rename applies to numpy's compiled modules.
+    loader in MainActivity symlinks libpy_x.so back to x.so inside the import
+    path; the same rename applies to every compiled module in site-packages.
     """
     python_so = os.path.join(DEPS, "python", "py", TERMUX_USR, "lib",
                              "libpython3.14.so")
@@ -656,23 +816,36 @@ def assemble_jnilibs():
     os.makedirs(JNI, exist_ok=True)
     shutil.copy2(python_so, os.path.join(JNI, "libpython3.14.so"))
 
-    copied = 0
     sources = []
     dynload = os.path.join(_py_tree_root("py"), "lib-dynload")
     if os.path.isdir(dynload):
+        # _curses_panel cannot load: nothing in the Termux package set ships
+        # libpanelw.so.6.
         sources += [os.path.join(dynload, n) for n in os.listdir(dynload)
-                    if n.endswith(".so")]
-    numpy_site = os.path.join(DEPS, "python", "numpy", TERMUX_USR, "lib",
-                              "python3.14", "site-packages")
-    for dirpath, _, names in os.walk(numpy_site):
-        for name in names:
-            if name.endswith(".so") and ".cpython-" in name:
-                sources.append(os.path.join(dirpath, name))
+                    if n.endswith(".so")
+                    and n.split(".cpython-")[0] not in OPTIONAL_MODULES]
+    # MainActivity maps every module to libpy_<basename>.so, so basenames that
+    # appear in more than one subpackage get a path hash (see
+    # _module_link_name).
+    site_modules = sorted(_site_so_files(), key=lambda item: item[1])
+    duplicates = {}
+    for _, rel in site_modules:
+        base = rel.rsplit("/", 1)[-1]
+        duplicates[base] = duplicates.get(base, 0) + 1
+    duplicates = {b for b, n in duplicates.items() if n > 1}
+
+    copied = 0
     for src in sources:
         target = os.path.join(JNI, "libpy_" + os.path.basename(src))
         shutil.copy2(src, target)
         copied += 1
+    for path, rel in site_modules:
+        target = os.path.join(JNI, _module_link_name(rel, duplicates))
+        shutil.copy2(path, target)
+        copied += 1
+        sources.append(path)
     print(f"  jniLibs: libpython3.14.so + {copied} libpy_*.so")
+    _bundle_python_libs(sources)
     print("  next: python tools/patch_sonames.py  (unversioned DT_NEEDED)")
 
 
@@ -840,6 +1013,9 @@ REQUIRED = [
     "opencv/OpenCV-android-sdk/sdk/native/jni/OpenCVConfig.cmake",
     "python/py/data/data/com.termux/files/usr/lib/libpython3.14.so",
     "python/numpy/data/data/com.termux/files/usr/lib/python3.14/site-packages/numpy",
+    "python/scipy/data/data/com.termux/files/usr/lib/python3.14/site-packages/scipy",
+    "python/onnxruntime/data/data/com.termux/files/usr/lib/python3.14/"
+    "site-packages/onnxruntime",
     "python/site-fixed/requests",
     "pure-wheels/tifffile-2026.3.3-py3-none-any.whl",
 ]

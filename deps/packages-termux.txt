@@ -2,6 +2,7 @@
 # Versions and SHA-256 come from deps/termux-Packages.txt, the checked-in copy of
 # the repository index, so a rebuild resolves the same packages.
 # Fetch with: python tools/fetch_deps.py termux
+abseil-cpp
 at-spi2-core
 attr
 brotli
@@ -18,6 +19,7 @@ glib
 gsl
 harfbuzz
 highway
+libandroid-complex-math
 libandroid-execinfo
 libandroid-posix-semaphore
 libandroid-shmem
@@ -48,6 +50,7 @@ libpixman
 libpng
 librav1e
 libraw
+libre2
 libssh2
 libtiff
 libunistring
@@ -71,6 +74,10 @@ ncurses
 openssl
 pango
 pcre2
+# python-onnxruntime is a monolithic extension module: it links protobuf-lite,
+# re2 and abseil but not libonnxruntime.so, so the 24 MB `onnxruntime` package
+# is not downloaded.
+libprotobuf
 wcslib
 zlib
 zstd

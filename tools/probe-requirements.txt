@@ -11,6 +11,9 @@
 # absent: they have no Android/ARM64 build, and the probe must report that wall
 # the same way the device does (see SCRIPT_COMPAT.md).
 numpy
+scipy
+onnxruntime
+skywrapped
 requests
 packaging
 tifffile

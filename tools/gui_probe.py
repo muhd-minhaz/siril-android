@@ -47,14 +47,16 @@ ASSETS_ROOT = os.path.abspath(os.path.join(
 
 # Packages the bundled runtime really provides; everything else the scripts
 # ask for is treated as absent, matching the device behaviour. This mirrors
-# deps/python/site-fixed (numpy, requests and its prerequisites, packaging) and
-# deps/python-extra (the pure-Python helpers built by
-# tools/build_python_extra.py). Pillow, psutil, scipy, cv2, astropy and friends
-# are genuinely absent on Android/ARM64, so they must stay out of this set.
+# deps/python/site-fixed (numpy, scipy, onnxruntime from Termux, requests and
+# its prerequisites, packaging, skywrapped) and deps/python-extra (the
+# pure-Python helpers built by tools/build_python_extra.py). Pillow, psutil,
+# cv2, astropy and friends are genuinely absent on Android/ARM64, so they must
+# stay out of this set.
 BUNDLED = {
-    "pyqt6", "numpy", "requests", "packaging", "tifffile", "tiffile",
-    "imageio", "send2trash", "pytz", "platformdirs", "appdirs", "tzlocal",
-    "exifread", "largestinteriorrectangle", "certifi", "idna", "urllib3",
+    "pyqt6", "numpy", "scipy", "onnxruntime", "skywrapped", "requests",
+    "packaging", "tifffile", "tiffile", "imageio", "send2trash", "pytz",
+    "platformdirs", "appdirs", "tzlocal", "exifread",
+    "largestinteriorrectangle", "certifi", "idna", "urllib3",
     "charset-normalizer", "charset_normalizer",
 }
 

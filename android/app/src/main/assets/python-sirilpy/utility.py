@@ -426,12 +426,13 @@ def _stream_output(process):
 # android_* wheel for them and there is no compiler/toolchain on the device.
 # Attempting pip anyway means a multi-minute source build that always fails,
 # so fail immediately with a message a script (or the user) can act on.
+# numpy, scipy and onnxruntime are not listed: they are packaged from Termux
+# (tools/fetch_deps.py) and import normally.
 _ANDROID_UNAVAILABLE = {
     "astropy": "Astropy needs compiled C extensions and has no Android build.",
     "pyerfa": "pyerfa (astropy dependency) has no Android build.",
     "astropy-healpix": "astropy-healpix needs Astropy, which has no Android build.",
     "astroquery": "astroquery depends on Astropy, which has no Android build.",
-    "scipy": "SciPy has no Android wheel (Termux's package can be bundled instead).",
     "opencv-python": "OpenCV has no Android wheel for Python.",
     "opencv-contrib-python": "OpenCV has no Android wheel for Python.",
     "matplotlib": "Matplotlib has no Android wheel.",
@@ -439,11 +440,9 @@ _ANDROID_UNAVAILABLE = {
     "psutil": "psutil has no Android wheel (Termux's package can be bundled instead).",
     "pandas": "pandas has no Android wheel.",
     "numba": "numba requires LLVM and has no Android build.",
-    "scikit-image": "scikit-image needs SciPy, which has no Android build.",
+    "scikit-image": "scikit-image needs compiled extensions with no Android build.",
     "scikit-learn": "scikit-learn needs compiled extensions with no Android build.",
     "imagecodecs": "imagecodecs has no Android build.",
-    "onnxruntime": "onnxruntime Python bindings have no Android build.",
-    "onnxruntime-gpu": "onnxruntime Python bindings have no Android build.",
     "onnx": "onnx needs a compiled C++ extension with no Android build.",
     "torch": "PyTorch must be installed from the Termux package, not pip.",
     "torchvision": "torchvision has no Android build.",

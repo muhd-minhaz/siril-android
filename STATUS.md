@@ -1424,3 +1424,88 @@ and "Add selected"/"Cancel" stay above the keyboard; typing `star`, `stack`,
 the image and the display tools; the console command bar above the keyboard
 still executes commands (`version` reached the engine and was rejected as
 unknown, as expected). No crash in the logcat crash buffer.
+
+## 2026-12-16 - scipy and onnxruntime in the bundled Python
+
+Community scripts most often stopped at `import scipy` or `import onnxruntime`.
+Neither has a PyPI wheel for Android, but both are Termux packages, so they are
+now part of the packaged interpreter instead of another entry on the
+fail-fast list.
+
+### What changed
+
+- `deps/packages-python.txt` gains `python-scipy` (1.18.1) and
+  `python-onnxruntime` (1.32.0). The extension modules need libopenblas,
+  libandroid-complex-math, libprotobuf-lite, libre2 and 43 `libabsl_*`
+  libraries; `deps/packages-termux.txt` gains `libprotobuf` (the `protobuf`
+  package only ships `libprotoc`), `libre2`, `abseil-cpp` and
+  `libandroid-complex-math`. The `onnxruntime` package itself is not
+  downloaded: the Python bindings are one monolithic module and never open
+  `libonnxruntime.so` (its `capi/*.so` entries are prefix symlinks).
+- `tools/fetch_deps.py` now merges several Termux site trees (numpy, scipy,
+  onnxruntime) into `python-site.zip`, and copies the extension modules'
+  non-system `DT_NEEDED` closure into `jniLibs`. That closure cannot come from
+  `collect_libs.py`, which only walks libsiril's own dependencies.
+- jniLibs is flat, and scipy ships two different modules called
+  `_zeros.cpython-314-aarch64-linux-android.so` (`optimize/` and
+  `optimize/cython_optimize/`). Colliding basenames are stored as
+  `libpy_<sha1>__<name>` and `MainActivity` computes the same hash when it
+  links them back. The hash has to sit **before** the basename: Android
+  packaging only takes files whose name ends in `.so`, so the first layout
+  (`name.so__<hash>`) silently dropped both modules from the APK.
+- `_curses_panel` is not packaged: nothing in the Termux set ships
+  `libpanelw.so.6`, and `curses.panel` importing is not needed by any script.
+- `sirilpy/utility.py` no longer lists scipy/onnxruntime as Android-unavailable
+  (they import now); scikit-image's message no longer blames scipy.
+- The shim gained `QStackedLayout` (page container drawn as a `stack` node,
+  `currentIndex` in its props, `setCurrentIndex` publishes an `update`),
+  `QApplication.exit(rc)` as a static slot, and `QListView` with the
+  `ViewMode`/`Flow`/`Movement`/`ResizeMode` enums on top of `QListWidget`.
+  These only became reachable once the scripts got past their imports.
+
+### Measured
+
+Offline GUI probe, 95-script clone, identical corpus before/after:
+
+| Result | Before | After |
+|---|---|---|
+| `PASS` | 14 | 17 |
+| `EXIT` | 8 | 10 |
+| `DEPS` | 70 | 65 |
+| `TK` | 3 | 3 |
+| `FAIL` | 0 | 0 |
+
+The five that left `DEPS`: `VeraLux/VeraLux_Vectra`, `processing/HDR_multiscale`
+and `processing/JR_DarkStructureEnhance` now build their GUI, while
+`processing/AberrationRemover` and `processing/HOComposer` stop on their own
+(no image selected). `FAIL` stayed at zero, so the new shim code did not
+regress anything; `tools/test_shim.py` is green (78 names, 10 submodules).
+
+APK: 142.0 MB -> 163.2 MB. `python-site.zip` (a tracked asset, ~29 MB
+uncompressed) holds 1702 files: numpy 407, scipy 742, onnxruntime 317,
+skywrapped 27. jniLibs holds 200 `libpy_*` modules plus 65 support libraries.
+
+### Verification without a device
+
+The phone is unavailable this session, so the checks are all host-side:
+
+- `python tools/fetch_deps.py --check`: dependency tree complete (266 libs,
+  `libsiril.so` present).
+- `python tools/fetch_deps.py assemble` + `tools/patch_sonames.py`: 13
+  versioned `DT_NEEDED` entries rewritten.
+- ELF audit of every `lib/arm64-v8a/*.so` in the built APK: 0 unresolved
+  `DT_NEEDED`.
+- Nested audit of `assets/python-site.zip` inside the APK: all 126 compiled
+  modules have their `libpy_*` link in `lib/arm64-v8a`, including the two
+  hashed `_zeros`, and `libpanelw`/`_curses_panel` are absent as intended.
+
+Not verified: that `import scipy` / `import onnxruntime` actually dlopen on the
+phone (the closure is complete by construction, but only a device run proves
+it), and the first-launch symlink rebuild with a hashed module name.
+
+### Cleanup
+
+`deps/packages-termux.txt` no longer fetches the `onnxruntime` runtime package,
+the stale 15.5 MB `libonnxruntime.so` is gone from jniLibs, and jniLibs was
+regenerated from scratch so the versioned leftovers (`libz.so.1`,
+`libssl.so.4`, ...) that Android packaging dropped anyway are not copied again.

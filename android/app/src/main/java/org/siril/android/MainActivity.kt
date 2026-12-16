@@ -116,6 +116,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** First 8 hex digits of SHA-1, matching tools/fetch_deps.py's naming for
+     *  extension modules whose basename is used by two subpackages. */
+    private fun sha1Hex(text: String): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-1")
+            .digest(text.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+    }
+
     private fun copyAssets() {
         val marker = File(filesDir, ".assets_v2")
         if (!marker.exists()) {
@@ -126,7 +134,7 @@ class MainActivity : ComponentActivity() {
         // Python assets are unpacked once. Extension symlinks, however, must
         // be rebuilt whenever an app update changes nativeLibraryDir, or the
         // interpreter sees dangling links and cannot import _posixsubprocess.
-        val pyMarker = File(filesDir, ".python_v33")
+        val pyMarker = File(filesDir, ".python_v34")
         if (!pyMarker.exists()) {
             val root = File(filesDir, "python")
             root.deleteRecursively()
@@ -156,18 +164,40 @@ class MainActivity : ComponentActivity() {
         // Rebuild on every launch: nativeLibraryDir changes on each install
         // and stale symlinks silently break numpy/subprocess imports.
         val root = File(filesDir, "python")
-        fun linkSo(f: java.io.File) {
-            val target = "$nativeDir/libpy_${f.name}"
+        val sitePkgs = File(root, "lib/python3.14/site-packages")
+        val modules = sitePkgs.walkTopDown()
+            // A stale symlink is not a "file" (its target is gone), so match
+            // on the name alone or it would never be replaced.
+            .filter { !it.isDirectory && it.name.endsWith(".so") }
+            .toList()
+        val nameCounts = modules.groupingBy { it.name }.eachCount()
+        modules.forEach { f ->
+            // jniLibs is flat, so a basename used by two subpackages (scipy's
+            // optimize/_zeros and optimize/cython_optimize/_zeros) carries a
+            // hash of its path; tools/fetch_deps.py writes the same name.
+            val name = if ((nameCounts[f.name] ?: 0) > 1) {
+                "libpy_" + sha1Hex(
+                    f.relativeTo(sitePkgs).invariantSeparatorsPath
+                ).take(8) + "__" + f.name
+            } else {
+                "libpy_${f.name}"
+            }
             f.delete()
             try {
-                android.system.Os.symlink(target, f.absolutePath)
+                android.system.Os.symlink("$nativeDir/$name", f.absolutePath)
             } catch (_: Exception) {
             }
         }
         val dyn = File(root, "lib/python3.14/lib-dynload")
         dyn.mkdirs()
         dyn.listFiles()?.forEach { it.delete() }
+        // Every libpy_* is linked into lib-dynload because that directory is
+        // where CPython looks for stdlib extensions; site-packages modules that
+        // were hashed (libpy_<sha1>__name.so) are skipped, they are linked in
+        // place next to their .py file.
+        val hashed = Regex("^libpy_[0-9a-f]{8}__")
         File(nativeDir).listFiles { f -> f.name.startsWith("libpy_") && f.name.endsWith(".so") }
+            ?.filter { !hashed.containsMatchIn(it.name) }
             ?.forEach { f ->
                 val link = File(dyn, f.name.removePrefix("libpy_"))
                 try {
@@ -175,11 +205,6 @@ class MainActivity : ComponentActivity() {
                 } catch (_: Exception) {
                 }
             }
-        File(root, "lib/python3.14/site-packages").walkTopDown()
-            // A stale symlink is not a "file" (its target is gone), so match
-            // on the name alone or it would never be replaced.
-            .filter { !it.isDirectory && it.name.endsWith(".so") }
-            .forEach { linkSo(it) }
 
         // Termux extension modules link against versioned SONAMEs while our
         // native libraries are unversioned.

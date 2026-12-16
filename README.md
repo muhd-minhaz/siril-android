@@ -133,8 +133,9 @@ The APK is roughly 140 MB and is debug-signed.
 ## Python runtime
 
 CPython 3.14 comes from Termux and is bundled as `libpython3.14.so` plus the
-launcher. The standard library, site-packages with numpy, and pip ship as zip
-assets and are extracted into the app's private storage on first launch (the
+launcher. The standard library, site-packages (numpy, scipy, the onnxruntime
+bindings) and pip ship as zip assets and are extracted into the app's private
+storage on first launch (the
 extraction is versioned with a marker file, so app updates refresh them).
 Bundled extension modules have their `DT_NEEDED` entries rewritten to
 unversioned SONAMEs by `tools/patch_sonames.py`, which is what makes `ssl`,
@@ -143,11 +144,11 @@ unversioned SONAMEs by `tools/patch_sonames.py`, which is what makes `ssl`,
 ## Known limitations
 
 - **Third-party dependency wheels.** Packages without Android/ARM64 builds
-  cannot be installed by scripts: `astropy`, `cv2`, `matplotlib`, `scipy`,
-  `numba`, `imagecodecs`, `onnxruntime` bindings, `torch`. Scripts that need
-  them fail fast with an actionable message. This is the main reason some
-  popular scripts (RC-Astro tools, VeraLux Curves/Nox, Svenesis annotate
-  tools) do not run yet.
+  cannot be installed by scripts: `astropy`, `cv2`, `matplotlib`, `numba`,
+  `scikit-image`, `imagecodecs`, `torch`, `pydantic-core` (and therefore
+  `google-genai`). Scripts that need them fail fast with an actionable
+  message. This is the main reason some popular scripts (RC-Astro tools,
+  VeraLux Curves/Nox, Svenesis annotate tools) do not run yet.
 - **x86_64 ABI** is not built; only `arm64-v8a` is packaged.
 - **Video** (FFMS2/FFmpeg) and git integration are disabled.
 - **Custom Qt painting.** Scripts that draw with `QPainter.paintEvent` or
