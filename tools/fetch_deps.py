@@ -801,6 +801,36 @@ def _bundle_python_libs(modules):
     return copied
 
 
+def build_python_launcher():
+    """Compile the interpreter Siril spawns for `pyscript`.
+
+    Siril starts Python as a child process and Android only extracts `lib*.so`
+    from the APK (app data is mounted noexec), so the launcher is an executable
+    ELF that happens to be named `libpythonlauncher.so` (jni_bridge.cpp points
+    SIRIL_PYTHON_EXE at it). It dlopens libpython3.14.so at run time, which is
+    why it needs no NDK python headers.
+    """
+    ndk_root = _ndk_root()
+    if not ndk_root:
+        raise SystemExit("NDK not found; set ANDROID_NDK_HOME or "
+                         "ANDROID_HOME (see README.md)")
+    host = "windows-x86_64" if os.name == "nt" else (
+        "darwin-x86_64" if sys.platform == "darwin" else "linux-x86_64")
+    clang = os.path.join(ndk_root, "toolchains", "llvm", "prebuilt", host,
+                         "bin", "clang.exe" if os.name == "nt" else "clang")
+    if not os.path.isfile(clang):
+        raise SystemExit(f"the NDK at {ndk_root} has no clang for {host}")
+    source = os.path.join(ROOT, "android", "app", "src", "main", "cpp",
+                          "python_launcher.c")
+    target = os.path.join(JNI, "libpythonlauncher.so")
+    result = subprocess.run([clang, "--target=aarch64-linux-android29",
+                             "-O2", "-fPIE", "-pie", "-o", target, source])
+    if result.returncode != 0:
+        raise SystemExit("failed to build the Python launcher")
+    print(f"  jniLibs: libpythonlauncher.so "
+          f"({os.path.getsize(target)} bytes)")
+
+
 def assemble_jnilibs():
     """Copy libpython3.14.so and rename extension modules to libpy_*.so.
 
@@ -815,6 +845,7 @@ def assemble_jnilibs():
                          "download stage first")
     os.makedirs(JNI, exist_ok=True)
     shutil.copy2(python_so, os.path.join(JNI, "libpython3.14.so"))
+    build_python_launcher()
 
     sources = []
     dynload = os.path.join(_py_tree_root("py"), "lib-dynload")
@@ -900,8 +931,8 @@ def _find_sdk_tool(names):
     return "", ""
 
 
-def build_engine():
-    """Configure and build libsiril.so with the NDK, out of tree."""
+def _ndk_root():
+    """Locate the NDK shared by the engine and launcher builds."""
     ndk = os.environ.get("ANDROID_NDK_HOME") or os.environ.get(
         "ANDROID_NDK_ROOT") or ""
     sdk = os.environ.get("ANDROID_HOME") or os.environ.get(
@@ -910,9 +941,14 @@ def build_engine():
                   os.path.join(sdk, "ndk", "27.2.12479018") if sdk else "",
                   os.path.join(os.environ.get("LOCALAPPDATA", ""), "Android",
                                "Sdk", "ndk", "27.2.12479018")]
-    ndk_root = next((c for c in candidates
-                     if c and os.path.isfile(os.path.join(
-                         c, "build", "cmake", "android.toolchain.cmake"))), "")
+    return next((c for c in candidates
+                 if c and os.path.isfile(os.path.join(
+                     c, "build", "cmake", "android.toolchain.cmake"))), "")
+
+
+def build_engine():
+    """Configure and build libsiril.so with the NDK, out of tree."""
+    ndk_root = _ndk_root()
     if not ndk_root:
         raise SystemExit("NDK not found; set ANDROID_NDK_HOME or "
                          "ANDROID_HOME (see README.md)")
