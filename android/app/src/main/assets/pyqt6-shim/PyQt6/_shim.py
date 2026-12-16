@@ -1262,7 +1262,18 @@ class QApplication:
         return self.exec()
 
     def quit(self):
-        self._running = False
+        global _app
+        if _app is not None:
+            _app._running = False
+
+    @staticmethod
+    def exit(returnCode=0):
+        """Qt exposes exit() as a static slot, so scripts can call
+        ``QApplication.exit(1)`` without an application instance."""
+        global _app
+        if _app is not None:
+            _app._running = False
+        return returnCode
 
     # Qt exposes these as static slots, so scripts call them both as
     # ``QApplication.processEvents()`` and on an instance.
@@ -2114,6 +2125,60 @@ class QStackedWidget(QWidget):
     def indexOf(self, w): return self._pages.index(w) if w in self._pages else -1
 
 
+class QStackedLayout(QLayout):
+    """Layout form of QStackedWidget: one page visible at a time.
+
+    Some scripts (SkyWrapped) build a page container as a layout instead of a
+    widget and swap pages with ``setCurrentIndex``. The renderer draws the
+    "stack" node exactly like a QStackedWidget, and the index travels as an
+    ``update`` event so the parent window does not have to be rebuilt.
+    """
+    _layout_type = 'stack'
+    currentChanged = pyqtSignal(int)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._id = next(_ids)
+        self._current = 0
+
+    def to_json(self):
+        tree = super().to_json()
+        tree['id'] = self._id
+        tree['props']['currentIndex'] = self._current
+        return tree
+
+    def addWidget(self, w):
+        super().addWidget(w)
+        if len(self._items) == 1:
+            self._current = 0
+
+    def count(self): return len(self._items)
+    def widget(self, i):
+        return self._items[i] if 0 <= i < len(self._items) else None
+    def indexOf(self, w):
+        try:
+            return self._items.index(w)
+        except ValueError:
+            return -1
+    def currentIndex(self): return self._current
+    def currentWidget(self): return self.widget(self._current)
+
+    def setCurrentIndex(self, i):
+        i = int(i)
+        if not 0 <= i < len(self._items) or i == self._current:
+            return
+        self._current = i
+        _send({'t': 'update', 'id': self._id,
+               'props': {'currentIndex': i}})
+        self.currentChanged.emit(i)
+
+    def setCurrentWidget(self, w):
+        self.setCurrentIndex(self.indexOf(w))
+
+    def stackingMode(self): return 0
+    def setStackingMode(self, m): pass
+
+
 class QGraphicsItem(QObject):
     def __init__(self):
         super().__init__()
@@ -2451,6 +2516,21 @@ class QListWidget(QWidget):
     itemClicked = pyqtSignal(object)
     itemSelectionChanged = pyqtSignal()
 
+    # Nested enum namespaces scripts reach for through QListView.
+    class ViewMode:
+        ListMode = 0
+        IconMode = 1
+    class Flow:
+        LeftToRight = 0
+        TopToBottom = 1
+    class Movement:
+        Static = 0
+        Free = 1
+        Snap = 2
+    class ResizeMode:
+        Fixed = 0
+        Adjust = 1
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self._items = []
@@ -2541,6 +2621,14 @@ class QListWidget(QWidget):
         return [it] if it is not None else []
     def setCurrentItem(self, item):
         self.setCurrentRow(self.row(item))
+
+
+class QListView(QListWidget):
+    """Item view.
+
+    Scripts mostly use it for its enums (ViewMode/Flow/Movement) and as a
+    base class; the renderer draws it exactly like a QListWidget.
+    """
 
 
 class QDialog(QWidget):

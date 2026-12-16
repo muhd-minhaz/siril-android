@@ -44,7 +44,8 @@ DIST_ALIASES = {
     "exifread": "ExifRead", "qt_themes": "qt-themes",
 }
 # Packages we already ship or that pip resolves without building.
-BUNDLED = {"numpy", "packaging", "requests", "urllib3", "certifi", "idna",
+BUNDLED = {"numpy", "scipy", "onnxruntime", "skywrapped", "tifffile",
+           "packaging", "requests", "urllib3", "certifi", "idna",
            "charset_normalizer", "pip"}
 
 
