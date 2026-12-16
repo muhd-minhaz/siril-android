@@ -1482,9 +1482,9 @@ and `processing/JR_DarkStructureEnhance` now build their GUI, while
 (no image selected). `FAIL` stayed at zero, so the new shim code did not
 regress anything; `tools/test_shim.py` is green (78 names, 10 submodules).
 
-APK: 142.0 MB -> 163.2 MB. `python-site.zip` (a tracked asset, ~29 MB
-uncompressed) holds 1702 files: numpy 407, scipy 742, onnxruntime 317,
-skywrapped 27. jniLibs holds 200 `libpy_*` modules plus 65 support libraries.
+APK: 142.0 MB -> 163.2 MB. `python-site.zip` (a tracked asset, 29 MB) holds
+1702 files: numpy 407, scipy 742, onnxruntime 317, skywrapped 27. jniLibs holds
+200 `libpy_*` modules plus 65 support libraries.
 
 ### Verification without a device
 
