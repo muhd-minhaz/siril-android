@@ -1510,3 +1510,57 @@ it), and the first-launch symlink rebuild with a hashed module name.
 the stale 15.5 MB `libonnxruntime.so` is gone from jniLibs, and jniLibs was
 regenerated from scratch so the versioned leftovers (`libz.so.1`,
 `libssl.so.4`, ...) that Android packaging dropped anyway are not copied again.
+
+## Device verification of scipy/onnxruntime and the Python launcher (2026-12-16)
+
+Wireless debugging finally connected: `adb pair` succeeded on
+`192.168.1.108:37839` (GUID `adb-2bcc6b6e-078hxk`), `adb connect` used the
+mDNS-discovered `_adb-tls-connect._tcp` port `192.168.1.108:42187`. USB
+debugging is enumerated (`VID_2717&PID_FF48`, POCO X5 Pro, MTP + ADB
+interface, WINUSB, no errors) but unusable: Windows bound the ADB interface
+through its `USB\MS_COMP_WINUSB` compatible ID with no device-interface GUID,
+so `setupapi` enumerates 0 ADB devices; fixing it needs the Google/Xiaomi
+`android_winusb.inf` installed with admin rights.
+
+**Launcher regression found on the first install.** `pyscript` failed with
+`Error finding venv python path, unable to spawn python.` The
+`SIRIL_PYTHON_EXE` override points at `<nativeLibraryDir>/libpythonlauncher.so`,
+but no build step ever produced that file: it had only existed as an
+untracked file in `jniLibs/`, which the scipy/onnxruntime build regenerated
+from scratch. The APK's `lib/arm64-v8a` held `libpython3.14.so` but no
+launcher, so `find_venv_python_exe()` fell back to the nonexistent
+`files/python/bin/python`.
+
+Fix:
+- `android/app/src/main/cpp/python_launcher.c` (new): a PIE executable that
+  `dlopen`s `libpython3.14.so` (soname through `LD_LIBRARY_PATH`, else the
+  directory of `/proc/self/exe`) and returns `Py_BytesMain(argc, argv)`
+  (`Py_Main` fallback). It does not link against libpython, so it needs no
+  headers and only `libdl`/`libc`.
+- `tools/fetch_deps.py`: `build_python_launcher()` compiles it with the NDK
+  clang (`--target=aarch64-linux-android29 -O2 -fPIE -pie`) into
+  `jniLibs/arm64-v8a/libpythonlauncher.so` during `assemble_jnilibs()`;
+  `_ndk_root()` is now shared with `build_engine()`.
+- ELF check: AArch64 DYN (PIE), interpreter `/system/bin/linker64`, NEEDED
+  only `libdl.so` and `libc.so`, 7,464 bytes (5,776 stripped in the APK).
+
+Verified on the POCO X5 Pro (22101320G, Android 14, arm64-v8a), 163.2 MB
+debug APK (171,085,239 bytes):
+- `pyscript` spawns Python 3.14.10 again; logcat shows no dlopen errors.
+- Imports: numpy 2.5.5, scipy 1.18.1, onnxruntime 1.32.0 (providers
+  `NnapiExecutionProvider`, `XnnpackExecutionProvider`, `CPUExecutionProvider`).
+- scipy functions: `optimize.minimize`, `linalg.eigvalsh`, `signal.butter`,
+  `signal.convolve2d`, `ndimage.gaussian_filter/convolve/zoom/
+  distance_transform_edt`, `spatial.cKDTree.query`, `optimize.curve_fit` and
+  `sparse.linalg.factorized` return correct results on device.
+- onnxruntime: a hand-encoded 2x3 `Relu` ONNX model runs in
+  `InferenceSession(..., providers=["CPUExecutionProvider"])` and matches
+  `np.maximum(x, 0)`; `get_device()` reports `CPU`.
+- First-launch hashed symlinks are rebuilt correctly: `scipy/optimize/_zeros`
+  -> `libpy_9f33139c___zeros...so` and
+  `scipy/optimize/cython_optimize/_zeros` -> `libpy_0c36a488___zeros...so`;
+  both import as distinct modules.
+- `import curses` works and `import curses.panel` raises `ImportError` as
+  intended (no `libpanelw.so.6`).
+- All probe scripts and result files were removed from the device afterwards;
+  the user-imported `VeraLux/` script was left untouched.
