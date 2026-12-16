@@ -1461,7 +1461,8 @@ fail-fast list.
   `currentIndex` in its props, `setCurrentIndex` publishes an `update`),
   `QApplication.exit(rc)` as a static slot, and `QListView` with the
   `ViewMode`/`Flow`/`Movement`/`ResizeMode` enums on top of `QListWidget`.
-  These only became reachable once the scripts got past their imports.
+  SkyWrapped builds its pages as a layout and HOComposer calls `exit()` on the
+  class, so these were hit as soon as the scripts ran.
 
 ### Measured
 

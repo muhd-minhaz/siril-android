@@ -13,14 +13,14 @@ are individually broken. Fixing the environment fixes whole failure classes:
 
 | Class | Cause | Fix | Status |
 |---|---|---|---|
-| Versioned SONAMEs | Termux extension modules link `libssl.so.3`, `libcrypto.so.3`, … but our native libs are unversioned, and bionic does not search `LD_LIBRARY_PATH` for `DT_NEEDED` | `tools/patch_sonames.py` rewrites `DT_NEEDED` strings in place (14 entries) | **fixed** — `ssl`, `_hashlib`, `pip`, HTTPS |
+| Versioned SONAMEs | Termux extension modules link `libssl.so.4`, `libcrypto.so.4`, … but our native libs are unversioned, and bionic does not search `LD_LIBRARY_PATH` for `DT_NEEDED` | `tools/patch_sonames.py` rewrites `DT_NEEDED` strings in place (13 entries) | **fixed** — `ssl`, `_hashlib`, `pip`, HTTPS |
 | Missing PyQt6 names | 81 classes/enums used at import time (`QSize`, `QFormLayout`, `QTreeWidget`, `QDialogButtonBox`, …) were absent | `assets/pyqt6-shim/PyQt6/_compat.py` + tolerant nested enums (`_EnumVal`) | **fixed** — all 81 present |
 | Pure-python deps | `tifffile`, `pytz`, `platformdirs`, `appdirs`, `tzlocal`, `send2trash`, `exifread`, `largestinteriorrectangle`, `imageio` | `assets/python-extra.zip` seeded into `files/python-user` on first run | **fixed** |
 | `tifffile.imsave` removed upstream | CosmicClarity scripts still import it | appended alias in the bundled `tifffile` | **fixed** |
 | `ensure_installed()` network installs | pip had no TLS | pip now actually works; pure wheels install on demand | **fixed** (verified `pip install pytz tifffile`) |
 | `QFileDialog` returned `''` | content:// URIs cannot be opened by Python | real-filesystem picker (Compose) + blocking shim ack; asks for all-files access once | **fixed, needs device re-test** |
 | GPU probing | `nvidia-smi` missing | `gpuhelper.py` catches `OSError` | **fixed** |
-| Compiled packages | `scipy`, `onnxruntime` have no Android wheel on PyPI | Termux `python-scipy` / `python-onnxruntime`: site trees go into `python-site.zip`, their `DT_NEEDED` closure (libopenblas, libandroid-complex-math, libprotobuf-lite, libre2, 41 libabsl_*) is copied into `jniLibs` by `tools/fetch_deps.py assemble` | **fixed** - 5 scripts leave `DEPS` |
+| Compiled packages | `scipy`, `onnxruntime` have no Android wheel on PyPI | Termux `python-scipy` / `python-onnxruntime`: site trees go into `python-site.zip`, their `DT_NEEDED` closure (libopenblas, libandroid-complex-math, libprotobuf-lite, libre2, 43 libabsl_*) is copied into `jniLibs` by `tools/fetch_deps.py assemble` | **fixed** — 5 scripts leave `DEPS` |
 | `QStackedLayout`, `QApplication.exit`, `QListView` | SkyWrapped/HOComposer use them; the shim lacked all three | `_shim.py`: page-swapping layout drawn as a `stack` node, static `exit()`, list view with `ViewMode`/`Flow`/`Movement` | **fixed** |
 
 ## Measured result
@@ -38,9 +38,10 @@ after the compiled packages were added (2026-12-16):
 
 27 of 95 scripts (28 %) now get past their imports, and every script that does
 builds a widget tree the Compose renderer can draw: `FAIL` is still zero. The
-five that left `DEPS` are the sciPy and onnxruntime scripts; two of them
-(SkyWrapped, HOComposer) only reached the event loop after the shim gaps above
-were closed.
+five that left `DEPS` are `VeraLux/VeraLux_Vectra`, `processing/HDR_multiscale`,
+`processing/JR_DarkStructureEnhance` (all three now open their GUI) and
+`processing/AberrationRemover`, `processing/HOComposer` (both stop on their own
+because no image is selected).
 
 Historical, on-device import sweep (2026-12-14, `tools/sweep_runner.py`), before
 the compiled packages:
