@@ -14,12 +14,14 @@ with `sirilpy` and a pure-Python PyQt6 compatibility shim.
 
 - **GPLv3.** By contributing you agree to license your work under GPLv3.
 - **Do not commit generated or vendored binaries.** `deps/` (≈2 GB),
-  `android/app/src/main/jniLibs/` and `android/app/build/` are ignored.
+  `android/app/src/main/jniLibs/`, `android/app/build/` and the generated
+  `android/app/src/main/assets/python-*.zip` bundles are ignored.
   Git cannot take the dependency tree anyway: it contains files over GitHub's
   100 MB limit and LFS free storage is 1 GB. `python tools/fetch_deps.py`
   downloads it from Termux/OpenCV/PyPI with SHA-256 verification (see
   README.md); only the build scripts, package lists and source wheels are
-  tracked under `deps/`.
+  tracked under `deps/`. `python tools/fetch_deps.py assemble` rebuilds the
+  `python-*.zip` assets (and jniLibs).
 - **No absolute paths in tracked files.** Resolve the dependency root from
   `SIRIL_DEPS_ROOT` (CMake, `collect_libs.py` and `fetch_deps.py` already do).
 - **Fix the environment, not individual scripts.** When a third-party script
