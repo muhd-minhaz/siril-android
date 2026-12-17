@@ -1366,11 +1366,14 @@ Two things to know when scripting this on 1.4:
   `prefix`, keeping the input basename (`light_00001.fit`), so the sequence
   lives one level down: `cd <dir>/<prefix>` before `register`/`stack`.
 - `stack` refuses a sequence whose registration used rotation/scale ("detected
-  registration data ... more than simple shifts"); `-transf=shift` would fix it
-  but needs `HAVE_CV44`, and this build has no OpenCV. Converting the `r_*`
-  frames into their own directory and stacking that works. Also keep input
-  bit depths uniform: mixing 16-bit source frames with 32-bit registered ones
-  fails with "input images have different precision".
+  registration data ... more than simple shifts"). Default `register` computes
+  a homography, which `guess_transform_from_H` classifies as more than shift as
+  soon as there is any non-zero off-diagonal term, so `stack` rejects it.
+  Register with `-transf=shift` (available: OpenCV 4.10 is linked and
+  `HAVE_CV44` is defined) or run `seqapplyreg` before stacking. Converting the
+  `r_*` frames into their own directory and stacking that also works. Keep
+  input bit depths uniform: mixing 16-bit source frames with 32-bit registered
+  ones fails with "input images have different precision".
 
 ### Cleanup and test hooks
 
@@ -1603,3 +1606,40 @@ build steps with host Python 3.11.9:
   modules now reference `libz.so`, `libexpat.so`, `libncursesw.so` (unversioned).
   The zips rebuilt with Python 3.11 are a few KB different in compressed size
   from the Python 3.14 build but have the same file counts.
+
+## Bayer drizzle OpenMP race fixed (2026-12-17)
+
+`OSC_Preprocessing_BayerDrizzle.ssf` failed on the device at the final
+`stack r_pp_light ... -out=result` with "Normalization failed. Check image 1
+first." Pulling the per-frame drizzle outputs showed frame 1 (identity
+transform) all zero, frames 4 and 5 all zero, and frames 3 and 6 with sparse
+coverage plus negative garbage values. Frame 2 happened to be correct.
+
+Root cause: in `siril/src/drizzle/cdrizzlemap.c`, `map_image_coordinates_h()`
+declared `int index = 0;` outside the OpenMP `parallel for` over rows and
+incremented it inside the loop (`p->ymap[index++] = ...`). All worker threads
+raced on the same counter, so the input-to-output pixmap was filled with rows
+at the wrong offsets depending on thread scheduling; corrupted pixmaps made
+`init_image_scanner()`/`invert_pixmap()` fail (silent zero output because
+`dobox()` ignored the kernel's return value) or produced negative Jacobians
+and garbage weights. Upstream master already fixed this by computing
+`size_t index = (size_t)y * source_rx;` per row; ported that fix together with
+upstream's local copy of the distortion map instead of mutating the caller's.
+
+Also fixed while there:
+- `applyreg.c` logged drizzle errors with `siril_log_color_message("s\n", p->error->last_message)`
+  (missing `%s`); both call sites now log the message in red, and the
+  `apply_reg_image_hook` error path now frees the output buffers and restores
+  the WCS as upstream does.
+- `dobox()` now sets a `driz_error` when a kernel handler returns non-zero
+  without having set one, so a failed drizzle is reported instead of silently
+  producing a zero frame.
+
+Verified on the POCO X5 Pro (22101320G, Android 14, arm64-v8a) with the
+6-frame synthetic OSC set in app-private storage: `register pp_light -drizzle
+-scale=1.0 -pixfrac=1.0 -kernel=square -flat=../masters/pp_flat_stacked`
+processed all 6 frames (~0.48 s each; frame 1 R/G/B nonzero 25/50/25% as
+expected for CFA at scale 1 with no shift, shifted frames ~99%, max values
+match the calibrated inputs, no negative pixels), and `stack r_pp_light rej 3 3
+-norm=addscale -output_norm -rgb_equal -32b -out=result` completed, producing
+`../result_drizzle_60s.fit` (3-channel 512x384, 32-bit).

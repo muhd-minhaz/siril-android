@@ -1130,7 +1130,9 @@ dobox(struct driz_param_t* p) {
         kernel_handler = kernel_handler_map[p->kernel];
 
         if (kernel_handler != NULL) {
-            kernel_handler(p);
+            if (kernel_handler(p) && !driz_error_is_set(p->error)) {
+                driz_error_set_message(p->error, _("Drizzle kernel failed"));
+            }
         }
     }
 
