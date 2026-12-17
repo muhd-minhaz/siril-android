@@ -1564,3 +1564,15 @@ debug APK (171,085,239 bytes):
   intended (no `libpanelw.so.6`).
 - All probe scripts and result files were removed from the device afterwards;
   the user-imported `VeraLux/` script was left untouched.
+
+### Generated Python zip assets untracked (2026-12-16)
+
+`android/app/src/main/assets/python-{extra,pip,site,stdlib}.zip` (~35 MB
+together; `python-site.zip` alone is 29 MB) were removed from the git index and
+added to `.gitignore` (`android/app/src/main/assets/python-*.zip`). They are
+rebuilt by `python tools/fetch_deps.py assemble`, so tracking them broke the
+"no generated or vendored binaries" rule. The working copies stay on disk;
+fresh clones run `fetch_deps.py` before Gradle, as the README/AGENTS.md already
+document. README and AGENTS.md now list the zips with the other ignored
+generated outputs. Note this stops future growth only — the earlier copies
+remain in existing history (no history rewrite).

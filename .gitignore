@@ -34,6 +34,9 @@ deps/downloads/
 # Generated native libraries copied out of deps/ for packaging.
 android/app/src/main/jniLibs/
 
+# Generated Python bundles (rebuilt by `python tools/fetch_deps.py assemble`).
+android/app/src/main/assets/python-*.zip
+
 # --- Python ---------------------------------------------------------------
 __pycache__/
 *.py[cod]

@@ -51,15 +51,17 @@ compatibility sweep and [STATUS.md](STATUS.md) for the development log.
 | `android/app/src/main/cpp/` | JNI bridge, headless GUI stubs, native CMake build |
 | `android/app/src/main/assets/pyqt6-shim/` | Pure-Python PyQt6 compatibility layer |
 | `android/app/src/main/assets/python-sirilpy/` | Bundled `sirilpy` client |
-| `android/app/src/main/assets/python-*.zip` | CPython stdlib, site-packages, pip and extra wheels |
+| `android/app/src/main/assets/python-*.zip` | Generated CPython stdlib, site-packages, pip and extra wheels (ignored; see below) |
 | `siril/` | Patched Siril 1.4.5 source tree |
 | `deps/` | Dependency build scripts, package lists and toolchain files |
 | `tools/` | Dependency fetcher, script sweep, shim tests, SONAME patching |
 
-`deps/` binaries (about 2 GB: Termux packages, OpenCV SDK, prebuilt libs) and
-the generated `android/app/src/main/jniLibs/` are **not** in git;
-`python tools/fetch_deps.py` downloads them. See [CONTRIBUTING.md](CONTRIBUTING.md)
-before sending a pull request.
+`deps/` binaries (about 2 GB: Termux packages, OpenCV SDK, prebuilt libs),
+the generated `android/app/src/main/jniLibs/` and the generated
+`android/app/src/main/assets/python-*.zip` bundles are **not** in git;
+`python tools/fetch_deps.py` downloads the dependencies and
+`python tools/fetch_deps.py assemble` rebuilds those assets. See
+[CONTRIBUTING.md](CONTRIBUTING.md) before sending a pull request.
 
 ## Building
 
