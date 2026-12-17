@@ -120,6 +120,7 @@ Then package everything the APK needs:
 ```powershell
 python tools/fetch_deps.py assemble    # python-*.zip assets + CPython jniLibs
 python collect_libs.py                 # dependency .so files from the prefix
+python tools/patch_sonames.py          # unversioned DT_NEEDED in bundled libs
 ```
 
 ### Build and install
@@ -130,7 +131,7 @@ cd android
 adb install -r app\build\outputs\apk\debug\app-debug.apk
 ```
 
-The APK is roughly 140 MB and is debug-signed.
+The APK is roughly 160 MB and is debug-signed.
 
 ## Python runtime
 
