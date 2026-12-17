@@ -1576,3 +1576,30 @@ fresh clones run `fetch_deps.py` before Gradle, as the README/AGENTS.md already
 document. README and AGENTS.md now list the zips with the other ignored
 generated outputs. Note this stops future growth only — the earlier copies
 remain in existing history (no history rewrite).
+
+## Fresh-clone build check and the missing patch_sonames step (2026-12-17)
+
+Cloned `main` (`c97b23c`, after the `python-*.zip` untracking) from GitHub into
+a separate directory (`%TEMP%\opencode\fresh-clone`), pointed
+`SIRIL_DEPS_ROOT` at the existing dependency tree and followed the documented
+build steps with host Python 3.11.9:
+
+- The clone contains no `python-*.zip` and no `jniLibs/`.
+  `python tools/fetch_deps.py --no-refresh` and `assemble` regenerated the four
+  zips (stdlib 569 files, site 1702 files, pip, extra), the Python launcher
+  (7,464 bytes) and 200 `libpy_*` + 65 support libs; `python collect_libs.py`
+  brought jniLibs to 344 files. The clone's `git status` stayed clean.
+- **Gap found:** the documented build steps omitted `tools/patch_sonames.py`.
+  Its `--dry-run` reported 13 versioned `DT_NEEDED` entries still to patch
+  (`libpy_zlib`, `libpy_binascii`, `libpy_pyexpat`, `libpy_readline`,
+  `libpy__zstd`, `libreadline`, `libsqlite3`, ...). README, CONTRIBUTING and
+  AGENTS.md now list `python tools/patch_sonames.py` after `collect_libs.py`;
+  the README's APK size note was updated to ~160 MB.
+- `gradle assembleDebug` (standalone Gradle 8.9, NDK 27.2.12479018) built the
+  engine and APK from scratch in 5m16s. After patching the 13 entries and a
+  13 s incremental rebuild the debug APK is 167,641,424 bytes (~159.9 MiB).
+- APK audit: 346 `lib/arm64-v8a` entries, `libpythonlauncher.so` present, all
+  four `python-*.zip` assets present, 0 unresolved `DT_NEEDED`; the patched
+  modules now reference `libz.so`, `libexpat.so`, `libncursesw.so` (unversioned).
+  The zips rebuilt with Python 3.11 are a few KB different in compressed size
+  from the Python 3.14 build but have the same file counts.

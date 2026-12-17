@@ -28,6 +28,7 @@ python tools/fetch_deps.py          # ~2 GB of Termux/OpenCV/CPython deps
 python tools/fetch_deps.py native --run   # builds deps/build-siril/libsiril.so
 python tools/fetch_deps.py assemble       # python-*.zip assets + jniLibs
 python collect_libs.py                    # dependency .so files
+python tools/patch_sonames.py             # unversioned DT_NEEDED in bundled libs
 cd android
 .\gradlew.bat assembleDebug
 adb install -r app\build\outputs\apk\debug\app-debug.apk
