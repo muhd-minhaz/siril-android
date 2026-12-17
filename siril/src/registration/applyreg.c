@@ -570,7 +570,19 @@ int apply_reg_image_hook(struct generic_seq_args *args, int out_index, int in_in
 		p->weights = driz->flat;
 
 		if (dobox(p)) { // Do the drizzle
-			siril_log_color_message("s\n", p->error->last_message);
+			siril_log_color_message("%s\n", "red", p->error->last_message);
+			siril_free(output_counts->fdata);
+			output_counts->fdata = NULL;
+			clearfits(output_counts);
+			free(output_counts);
+			siril_free(out.fdata);
+			out.fdata = NULL;
+			clearfits(&out);
+			fit->keywords.wcslib = wcs_out; // freed with fit by the caller
+			free(p->error);
+			siril_free(p->pixmap->xmap);
+			free(p->pixmap);
+			free(p);
 			return 1;
 		}
 		clearfits(fit);
@@ -1063,8 +1075,9 @@ static int compute_max_drizzle_weights(struct driz_args_t *driz, fits *reffits, 
 	}
 
 	if (dobox(p)) { // Do the drizzle
-		siril_log_color_message("s\n", p->error->last_message);
-		return 1;
+		siril_log_color_message("%s\n", "red", p->error->last_message);
+		retval = 1;
+		goto clean_and_exit;
 	}
 	for (int c = 0; c < output_counts->naxes[2]; c++) {
 		imstats *stat = statistics(NULL, -1, output_counts, c, NULL, STATS_MINMAX, 1);
