@@ -1643,3 +1643,63 @@ expected for CFA at scale 1 with no shift, shifted frames ~99%, max values
 match the calibrated inputs, no negative pixels), and `stack r_pp_light rej 3 3
 -norm=addscale -output_norm -rgb_equal -32b -out=result` completed, producing
 `../result_drizzle_60s.fit` (3-channel 512x384, 32-bit).
+
+## Stacking scripts end-to-end, Python GUI mode, sequence loading (2026-12-19)
+
+Third-party stacking scripts that drive Siril from Python (most visibly the
+multi-night OSC workflow's `@run_project.ssf` path) and the Qt GUI renderer
+needed several fixes before they worked unmodified:
+
+- **Non-reentrant cfitsio in conversions.** cfitsio is built without
+  `_REENTRANT`, so its global state cannot be shared between the conversion
+  scheduler and its worker threads (or concurrent conversions). Conversion now
+  serialises its cfitsio calls behind a mutex when `!fits_is_reentrant()`;
+  reentrant builds keep full parallelism. Verified with 20 consecutive
+  conversion runs and with external-CWD script conversions.
+- **Synchronous `@script`.** `execute_script()` always sets `com.script=TRUE`
+  and the headless engine never cleared it. `processcommand()`'s `@` branch now
+  saves `com.script`, waits for the script thread when `wait_for_completion` is
+  set, restores the caller's mode, and maps a script failure to
+  `CMD_GENERIC_ERROR` (`wait_for_script_thread()` now returns the join value).
+  `iface.cmd('@script.ssf')` therefore returns only when the script has really
+  finished, so a following `load` sees the result.
+- **Python GUI mode from the Scripts menu.** Desktop Siril runs Scripts-menu
+  Python files in GUI mode (`is_cli()` false) and passes arguments; the app
+  previously went through `pyscript` (CLI mode). `NativeBridge.runPythonScript`
+  now parses arguments with `g_shell_parse_argv` and calls
+  `execute_python_script(..., FALSE, FALSE, FALSE)` with `com.script=FALSE` for
+  the launch (restored afterwards).
+- **Sequence loading.** New `NativeBridge.loadSequence`/`load_seq` path,
+  `getCwd`, `getSequenceName`; the ControlCenter Sequence panel shows the
+  loaded sequence and has a Load sequence action. `Search sequences` now only
+  rescans the engine's current directory (no forced `cd` back to `workDir`).
+  External working directories request All-files access (API 30+) or legacy
+  storage permission (API 29) before running `cd`.
+- **Engine epoch and refresh.** `android_mark_engine_changed()` in
+  `siril_pythoncommands.c` bumps a counter after `iface.cmd()` commands; the
+  Compose screen polls it while a Python GUI is open and refreshes the preview
+  and sequence list, and also refreshes when the GUI closes.
+- **Qt GUI updates and layout.** `QtGuiServer` now builds a fresh merged
+  `JSONObject` for each widget update (in-place mutation made Compose see the
+  same map), keeps message dialogs in separate state so later widget updates
+  cannot dismiss them, and the renderer serialises `QSplitter` (`split`) and
+  `QGridLayout` (`grid`): side-by-side on wide panes, stacked vertically below
+  560/480 dp so narrow phone panes keep buttons and lists visible.
+
+Verified on the POCO X5 Pro (22101320G, Android 14, arm64-v8a) with synthetic
+512x384 OSC data in external storage, then all test data/scripts were removed:
+
+- `SuperStack.py` launched from Python Scripts in GUI mode, stacked its chunk
+  sequences via `siril.cmd('load_seq', ...)` and showed its success dialog.
+- `osc-multi-night-stacking-v1.2.py` launched docked in-app, rendered its
+  splitter/session editor, built `run_project.ssf` from the picker and ran it
+  through the Siril API: the full SSF (conversion, calibration, registration,
+  stacking, final save) completed in 3.80 s, `Script execution finished
+  successfully` logged, `Untitled_Project_final.fit` auto-loaded into the
+  preview (512x384 RGB), and the dismissible Run dialog closed normally.
+- `DSA-StarTrails-WithoutDBF.ssf` and `Seestar_Preprocessing.ssf` ran end to
+  end from the Siril Scripts menu on their `lights/` data, producing their
+  stacked results (`result_360s.fit`, etc.) with no conversion errors.
+- `Search sequences` picked up a `.seq` copied into the engine CWD and showed
+  it gone after removal; previously imported `VeraLux/` scripts were left
+  untouched.
