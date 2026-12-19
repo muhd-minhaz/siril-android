@@ -13,8 +13,8 @@ android {
         applicationId = "org.siril.android"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
 
         ndk {
             // x86_64 support will be enabled once its dependency set is built.
