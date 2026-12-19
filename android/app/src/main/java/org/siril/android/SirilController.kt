@@ -60,6 +60,14 @@ class SirilController(
     /** Sequences (``.seq`` files) found in the working directory. */
     val sequences = mutableStateListOf<String>()
 
+    /** Engine working directory (com.wd), refreshed with the sequence list. */
+    var currentDir by mutableStateOf("")
+        private set
+
+    /** Name of the sequence currently loaded in the engine, or null. */
+    var loadedSequence by mutableStateOf<String?>(null)
+        private set
+
     private var initialized = false
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -101,14 +109,16 @@ class SirilController(
                     )
                 )
             }
-            status = err ?: (NativeBridge.version() ?: "Siril ready")
+            val newStatus = err ?: (NativeBridge.version() ?: "Siril ready")
             if (err == null) {
                 refreshWorkFiles()
+                refreshSequences()
                 if (startScript != null) run(startScript, true)
                 else if (startCmd != null) run(startCmd, false)
             } else {
                 appendLog("ERROR: $err")
             }
+            status = newStatus
         }
     }
 
@@ -228,16 +238,40 @@ class SirilController(
     suspend fun clearCameraInfo() =
         withContext(Dispatchers.IO) { NativeBridge.clearCameraInfo() }
 
-    /** Rescans the working directory for Siril sequence files. */
+    /** Rescans the engine's current working directory for Siril sequence
+     *  files, and refreshes which sequence is loaded. */
     fun refreshSequences() {
         scope.launch {
-            val found = withContext(Dispatchers.IO) {
-                workDir.listFiles { f -> f.isFile && f.name.endsWith(".seq", true) }
+            val (found, cwd, loaded) = withContext(Dispatchers.IO) {
+                val cwd = NativeBridge.getCwd().ifEmpty { workDir.absolutePath }
+                val names = File(cwd).listFiles { f -> f.isFile && f.name.endsWith(".seq", true) }
                     ?.sortedBy { it.name.lowercase() }
                     ?.map { it.nameWithoutExtension } ?: emptyList()
+                Triple(names, cwd, NativeBridge.getSequenceName())
             }
             sequences.clear()
             sequences.addAll(found)
+            currentDir = cwd
+            loadedSequence = loaded
+        }
+    }
+
+    /** Loads a .seq sequence like desktop Siril's open-sequence action. */
+    fun loadSequence(nameOrPath: String) {
+        if (busy || nameOrPath.isBlank()) return
+        val full = if (nameOrPath.startsWith("/")) nameOrPath
+        else File(currentDir.ifEmpty { workDir.absolutePath }, nameOrPath).absolutePath
+        lastUndoEpoch = NativeBridge.getUndoEpoch()
+        appendLog("> load_seq $full")
+        busy = true
+        currentCommand = "load_seq $nameOrPath"
+        scope.launch {
+            val err = withContext(Dispatchers.IO) { NativeBridge.loadSequence(full) }
+            if (err != null) appendLog("ERROR: $err")
+            busy = false
+            currentCommand = ""
+            refreshPreview()
+            refreshSequences()
         }
     }
 
@@ -952,12 +986,26 @@ class SirilController(
         if (f.exists()) NativeBridge.setStarnetExe(path)
     }
 
-    /** Runs a Python script through Siril's embedded interpreter. Goes through
-     *  [run] so the global processing popup, console log and undo handling are
-     *  identical to any other command that edits the real image. */
+    /** Runs a Python script from the app's Scripts UI like desktop Siril's
+     *  script menu: GUI mode (is_cli() is false), same busy/log/undo flow as
+     *  [run]. [args] is parsed like a shell command line. */
     fun runPython(path: String, args: String = "") {
+        if (busy) return
         val suffix = if (args.isBlank()) "" else " $args"
-        run("pyscript \"$path\"$suffix", false)
+        appendLog("> python $path$suffix")
+        lastUndoEpoch = NativeBridge.getUndoEpoch()
+        busy = true
+        currentCommand = "pyscript $path"
+        scope.launch {
+            val err = withContext(Dispatchers.IO) {
+                NativeBridge.runPythonScript(path, args)
+            }
+            if (err != null) appendLog("ERROR: $err")
+            busy = false
+            currentCommand = ""
+            refreshPreview()
+            refreshSequences()
+        }
     }
 
     /** Runs a Siril (.ssf) script file. Siril's script executor has no

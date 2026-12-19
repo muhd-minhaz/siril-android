@@ -599,8 +599,20 @@ int processcommand(const char *line, gboolean wait_for_completion) {
 		}
 		/* Run the script */
 		siril_log_message(_("Starting script %s\n"), filename);
+		/* execute_script() always sets com.script=TRUE; in the headless
+		 * Android engine it never clears it on exit. When a Python/UI
+		 * caller asks for completion, wait for the script and restore the
+		 * caller's mode so later `load`/`load_seq` commands behave like
+		 * interactive commands again (and the caller sees the output). */
+		gboolean saved_script_mode = com.script;
 		com.script_thread = g_thread_new("script", execute_script, input_stream);
 		g_object_unref(file);
+		if (wait_for_completion && com.script_thread) {
+			gpointer script_ret = wait_for_script_thread();
+			com.script = saved_script_mode;
+			if (GPOINTER_TO_INT(script_ret))
+				ret = CMD_GENERIC_ERROR;
+		}
 	} else {
 		/* Switch to console tab */
 		control_window_switch_to_tab(OUTPUT_LOGS);

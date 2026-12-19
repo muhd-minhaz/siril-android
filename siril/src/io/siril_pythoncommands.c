@@ -27,6 +27,12 @@
 #include "gui/siril-window.h"
 #include "gui/user_polygons.h"
 #include "gui/utils.h"
+
+#ifdef ANDROID
+/* Implemented in jni_bridge.cpp: bumps an epoch the Compose UI polls so
+ * Python-driven engine commands refresh the preview and sequence list. */
+extern void android_mark_engine_changed(void);
+#endif
 #include "io/single_image.h"
 #include "io/sequence.h"
 #include "io/image_format_fits.h"
@@ -1080,6 +1086,12 @@ void process_connection(Connection* conn, const gchar* buffer, gsize length) {
 			int retval = processcommand(cmd, TRUE);
 			com.python_command = FALSE;
 			g_free(cmd);
+#ifdef ANDROID
+			/* Let the Android UI know the engine may have changed so it can
+			 * refresh the preview/sequence list after Python-driven commands
+			 * (including script output and auto-load). */
+			android_mark_engine_changed();
+#endif
 
 			// Send response based on command execution
 			// We always return STATUS_OK (this is handled by _request_data)

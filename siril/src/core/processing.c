@@ -1003,11 +1003,13 @@ gboolean get_script_thread_run() {
 	return com.script_thread != NULL;
 }
 
-void wait_for_script_thread() {
+gpointer wait_for_script_thread() {
+	gpointer ret = NULL;
 	if (com.script_thread) {
-		g_thread_join(com.script_thread);
+		ret = g_thread_join(com.script_thread);
 		com.script_thread = NULL;
 	}
+	return ret;
 }
 
 static void free_child(child_info *child) {

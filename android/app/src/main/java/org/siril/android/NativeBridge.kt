@@ -15,6 +15,18 @@ object NativeBridge {
     @JvmStatic
     external fun runCommand(cmd: String): String?
 
+    /** Loads a sequence into the engine, as desktop Siril's Open Sequence does. */
+    @JvmStatic
+    external fun loadSequence(seqPath: String): String?
+
+    /** Engine's current working directory (com.wd). */
+    @JvmStatic
+    external fun getCwd(): String
+
+    /** Currently loaded sequence name, or null. */
+    @JvmStatic
+    external fun getSequenceName(): String?
+
     // Runs a command and returns the console text it produced.
     @JvmStatic
     external fun runCommandCapture(cmd: String): String?
@@ -32,8 +44,9 @@ object NativeBridge {
     /** Directories searched by `pyscript`/`script` when given a bare name. */
     external fun setScriptPaths(paths: Array<String>)
 
-    /** Runs a Python script through Siril's pyscript command. */
-    external fun runPythonScript(scriptPath: String): String?
+    /** Runs a Python script with desktop Scripts-menu semantics (GUI mode,
+     *  not CLI mode); [args] is split like a shell command line. */
+    external fun runPythonScript(scriptPath: String, args: String): String?
 
     // Runs the conversion worker on an explicit file list (desktop dialog
     // behaviour). outputType: 0 = FITS images, 1 = SER, 2 = FITS sequence.
@@ -67,6 +80,9 @@ object NativeBridge {
     external fun getHistogram(): IntArray
 
     external fun getUndoEpoch(): Int
+
+    /** Increments whenever a Python `iface.cmd()` runs; cheap refresh check. */
+    external fun getEngineEpoch(): Int
 
     /** Siril display (rendering) mode for the preview only: 0 linear, 1 log, 2 sqrt, 3 squared, 4 asinh, 5 STF, 6 histeq. */
     external fun setDisplayMode(mode: Int)

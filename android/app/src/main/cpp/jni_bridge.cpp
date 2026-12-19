@@ -52,6 +52,7 @@ extern "C" {
 #include "filters/curve_transform.h"
 #include "algos/statistics.h"
 #include "core/undo.h"
+#include "io/siril_pythonmodule.h"
 }
 
 // Prebuilt Termux libraries (libXISF) were compiled against an older libc++
@@ -76,6 +77,7 @@ extern "C" size_t siril_hash_memory_shim(const void *ptr, size_t size) {
 static JavaVM *g_vm = nullptr;
 static jobject g_log_cb = nullptr;
 static volatile int g_undo_epoch = 0;
+static volatile int g_engine_epoch = 0;
 static jmethodID g_log_method = nullptr;
 static bool g_initialized = false;
 static std::string g_files_dir;
@@ -274,6 +276,47 @@ Java_org_siril_android_NativeBridge_runCommand(JNIEnv *env, jclass, jstring cmd)
 }
 
 JNIEXPORT jstring JNICALL
+Java_org_siril_android_NativeBridge_loadSequence(JNIEnv *env, jclass, jstring seqPath) {
+    std::string path = jstr(env, seqPath);
+    if (!g_initialized)
+        return env->NewStringUTF("Siril is not initialized");
+    if (path.empty())
+        return env->NewStringUTF("no sequence selected");
+    /* load_seq is marked non-scriptable upstream because scripts may not
+     * replace the user's open sequence behind their back. Loading one from
+     * the app's UI is the desktop "Open sequence" action, so run it with
+     * com.script cleared (com.headless stays TRUE: set_seq skips all GTK
+     * updates in that case). */
+    if (path.find('"') != std::string::npos)
+        return env->NewStringUTF("sequence path contains an unsupported quote");
+    std::string line = "load_seq \"" + path + "\"";
+    gboolean saved_script = com.script;
+    com.script = FALSE;
+    int ret = processcommand(line.c_str(), TRUE);
+    com.script = saved_script;
+    if (ret == CMD_OK)
+        return nullptr;
+    gchar *err = g_strdup_printf("%s (code %d)", cmd_err_to_str((cmd_errors)ret), ret);
+    jstring out = env->NewStringUTF(err);
+    g_free(err);
+    return out;
+}
+
+JNIEXPORT jstring JNICALL
+Java_org_siril_android_NativeBridge_getCwd(JNIEnv *env, jclass) {
+    if (!com.wd)
+        return env->NewStringUTF("");
+    return env->NewStringUTF(com.wd);
+}
+
+JNIEXPORT jstring JNICALL
+Java_org_siril_android_NativeBridge_getSequenceName(JNIEnv *env, jclass) {
+    if (!g_initialized || !sequence_is_loaded() || !com.seq.seqname)
+        return nullptr;
+    return env->NewStringUTF(com.seq.seqname);
+}
+
+JNIEXPORT jstring JNICALL
 Java_org_siril_android_NativeBridge_runCommandCapture(JNIEnv *env, jclass, jstring cmd) {
     std::string line = jstr(env, cmd);
     if (!g_initialized)
@@ -427,18 +470,66 @@ Java_org_siril_android_NativeBridge_configurePython(JNIEnv *env, jclass,
     return nullptr;
 }
 
+struct PythonLaunch {
+    gchar *path;      /* ownership transfers to execute_python_script() */
+    gchar **argv;
+};
+
+static gpointer python_launch_thread(gpointer data) {
+    PythonLaunch *l = (PythonLaunch *)data;
+    /* Desktop Siril runs GUI Python scripts with com.script=FALSE (the
+     * script's siril.cmd() calls are interactive-context commands, even
+     * load_seq, while com.python_script marks the Python session). Our
+     * engine boots headless with com.script permanently TRUE, so clear it
+     * for the lifetime of a Scripts-menu launch and restore it after.
+     * pyscript calls made from inside a script keep CLI mode because they
+     * do not go through this helper. */
+    gboolean saved_script = com.script;
+    com.script = FALSE;
+    /* sync=TRUE waits for the script process in this helper thread, like
+     * command.c's process_pyscript(), so cleanup does not depend on a GLib
+     * main loop (the Android port is headless). */
+    execute_python_script(l->path, TRUE, TRUE, l->argv, FALSE, FALSE, FALSE);
+    com.script = saved_script;
+    if (l->argv)
+        g_strfreev(l->argv);
+    g_free(l);
+    return nullptr;
+}
+
 JNIEXPORT jstring JNICALL
-Java_org_siril_android_NativeBridge_runPythonScript(JNIEnv *env, jclass, jstring path) {
+Java_org_siril_android_NativeBridge_runPythonScript(JNIEnv *env, jclass,
+        jstring path, jstring args) {
     if (!g_initialized)
         return env->NewStringUTF("Siril is not initialized");
-    std::string cmd = "pyscript \"" + jstr(env, path) + "\"";
-    int ret = processcommand(cmd.c_str(), TRUE);
-    if (ret == CMD_OK)
-        return nullptr;
-    gchar *err = g_strdup_printf("%s (code %d)", cmd_err_to_str((cmd_errors)ret), ret);
-    jstring out = env->NewStringUTF(err);
-    g_free(err);
-    return out;
+    std::string p = jstr(env, path);
+    std::string a = args ? jstr(env, args) : "";
+    gchar **argv = nullptr;
+    gint argc = 0;
+    GError *error = nullptr;
+    if (!a.empty() && !g_shell_parse_argv(a.c_str(), &argc, &argv, &error)) {
+        std::string msg = error ? error->message : "invalid script arguments";
+        if (error)
+            g_error_free(error);
+        return env->NewStringUTF(msg.c_str());
+    }
+    PythonLaunch *launch = g_new0(PythonLaunch, 1);
+    launch->path = g_strdup(p.c_str());
+    launch->argv = argv;
+    /* Scripts launched from the app's Scripts menu (or the Scripts dialog)
+     * must behave like desktop Siril's script_menu.c: from_cli=FALSE so
+     * sirilpy's is_cli() is false and GUI-mode scripts open their window
+     * instead of running in argparse/CLI mode. */
+    GThread *thread = g_thread_new("script-python", python_launch_thread, launch);
+    if (!thread) {
+        if (argv)
+            g_strfreev(argv);
+        g_free(launch->path);
+        g_free(launch);
+        return env->NewStringUTF("failed to start Python script thread");
+    }
+    g_thread_unref(thread);
+    return nullptr;
 }
 
 JNIEXPORT jstring JNICALL
@@ -474,6 +565,16 @@ Java_org_siril_android_NativeBridge_cancel(JNIEnv *, jclass) {
 JNIEXPORT jint JNICALL
 Java_org_siril_android_NativeBridge_getUndoEpoch(JNIEnv *, jclass) {
     return g_undo_epoch;
+}
+
+/* Called by the engine's Python command handler after each iface.cmd(). */
+extern "C" void android_mark_engine_changed(void) {
+    g_engine_epoch++;
+}
+
+JNIEXPORT jint JNICALL
+Java_org_siril_android_NativeBridge_getEngineEpoch(JNIEnv *, jclass) {
+    return g_engine_epoch;
 }
 
 /* Builds an ARGB preview of the currently loaded image, downsampled to fit

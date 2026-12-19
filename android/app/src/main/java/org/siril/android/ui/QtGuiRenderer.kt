@@ -6,6 +6,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -211,7 +212,7 @@ private fun intrinsicWeight(node: JSONObject): Float {    val p = node.optJSONOb
         "slider" -> 220f
         "stretch" -> 60f
         "spacing" -> (p.optDouble("h", 8.0).toFloat() * 0.6f).coerceAtMost(40f).coerceAtLeast(2f)
-        "group", "frame", "widget", "scroll", "vbox", "hbox", "grid", "stack", "tabs", "list" -> 320f
+        "group", "frame", "widget", "scroll", "vbox", "hbox", "grid", "stack", "tabs", "list", "split" -> 320f
         else -> 140f
     }
 }
@@ -267,23 +268,53 @@ fun QtWidget(
                 Column(Modifier.weight(intrinsicWeight(child))) { QtWidget(child, rules) }
             }
         }
-        "grid" -> {
+        "split" -> BoxWithConstraints(modifier.fillMaxWidth()) {
+            // QSplitter: render its panes side by side when there is room.
+            // On a phone the docked GUI pane is too narrow for half-width
+            // columns (buttons and lists get clipped), so stack the panes.
+            val vertical = p.optInt("orientation", 1) == 2
+            val stack = vertical || maxWidth < 560.dp
+            if (stack) {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (i in 0 until children.length()) {
+                        val child = children.optJSONObject(i) ?: continue
+                        Column(Modifier.fillMaxWidth()) { QtWidget(child, rules) }
+                    }
+                }
+            } else {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (i in 0 until children.length()) {
+                        val child = children.optJSONObject(i) ?: continue
+                        Column(Modifier.weight(1f)) { QtWidget(child, rules) }
+                    }
+                }
+            }
+        }
+        "grid" -> BoxWithConstraints(modifier.fillMaxWidth()) {
             // QGridLayout: place widgets by their (row, column) insertion.
             // Without this the preview column ended up underneath the
-            // controls instead of beside them.
+            // controls instead of beside them. Narrow panes stack cells so
+            // boxed lists keep their full width and buttons stay visible.
             val rows = LinkedHashMap<Int, MutableList<JSONObject>>()
             for (i in 0 until children.length()) {
                 val c = children.optJSONObject(i) ?: continue
                 val r = c.optInt("gridRow", i)
                 rows.getOrPut(r) { mutableListOf() }.add(c)
             }
-            Column(modifier.fillMaxWidth()) {
+            val stack = maxWidth < 480.dp
+            Column(Modifier.fillMaxWidth()) {
                 for (row in rows.keys.sorted()) {
                     val cells = rows[row]!!.sortedBy { it.optInt("gridCol", 0) }
-                    Row(Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (stack) {
                         for (cell in cells) {
-                            Column(Modifier.weight(1f)) { QtWidget(cell, rules) }
+                            Column(Modifier.fillMaxWidth()) { QtWidget(cell, rules) }
+                        }
+                    } else {
+                        Row(Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            for (cell in cells) {
+                                Column(Modifier.weight(1f)) { QtWidget(cell, rules) }
+                            }
                         }
                     }
                 }
@@ -452,7 +483,6 @@ private fun QtStepButton(label: String, onClick: () -> Unit) {
 @Composable
 fun QtGuiScreen(onClose: () -> Unit, compact: Boolean = false) {
     val tree = QtGuiServer.tree
-    val msg = QtGuiServer.lastMessage
     val rules = remember(QtGuiServer.styleSheet) { parseCss(QtGuiServer.styleSheet) }
     // Closing the panel must tell the script too, otherwise its event loop
     // keeps waiting for a window that is no longer on screen.
@@ -473,8 +503,8 @@ fun QtGuiScreen(onClose: () -> Unit, compact: Boolean = false) {
             }
         }
     }
-    val m = msg
-    if (m is QtMsg.Message) {
+    val m = QtGuiServer.message
+    if (m != null) {
         val dismiss = {
             if (m.id != 0) QtGuiServer.event(m.id, "accepted")
             QtGuiServer.clearMessage()

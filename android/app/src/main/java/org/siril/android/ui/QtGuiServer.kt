@@ -43,6 +43,12 @@ object QtGuiServer {
         private set
     var lastMessage by mutableStateOf<QtMsg?>(null)
         private set
+    /** Dialog messages are kept apart from widget traffic: a static
+     *  QMessageBox.information() is non-blocking in the shim, so the script
+     *  usually updates widgets right after it and those updates must not
+     *  silently dismiss the dialog. */
+    var message by mutableStateOf<QtMsg.Message?>(null)
+        private set
     var pendingFile by mutableStateOf<QtMsg.FileDialog?>(null)
         private set
     var styleSheet by mutableStateOf("")
@@ -117,6 +123,7 @@ object QtGuiServer {
                 // left by the previous GUI.
                 propsById = emptyMap()
                 drawingsById = emptyMap()
+                message = null
                 lastMessage = QtMsg.Hello
             }
             "show" -> {
@@ -141,7 +148,14 @@ object QtGuiServer {
             "update" -> {
                 val id = msg.optInt("id")
                 val p = msg.optJSONObject("props") ?: JSONObject()
-                val merged = propsById[id] ?: JSONObject()
+                // Build a fresh object: propsById is a Compose state map with
+                // structural equality, and mutating the stored JSONObject in
+                // place makes the new map compare equal to the old one, so
+                // every update after the first to a widget was dropped.
+                val merged = JSONObject()
+                propsById[id]?.let { old ->
+                    old.keys().forEach { merged.put(it, old.opt(it)) }
+                }
                 p.keys().forEach { merged.put(it, p.opt(it)) }
                 propsById = propsById + (id to merged)
                 if (p.has("pixmapPath")) android.util.Log.d("QtGui", "pixmap id=$id path=${p.optString("pixmapPath")}")
@@ -154,10 +168,14 @@ object QtGuiServer {
                 drawingsById = drawingsById + (id to ops)
                 lastMessage = QtMsg.Draw(id, drawingsById[id] ?: JSONArray())
             }
-            "message" -> lastMessage = QtMsg.Message(
-                msg.optString("kind", "info"), msg.optString("title", ""),
-                msg.optString("text", ""), msg.optInt("id")
-            )
+            "message" -> {
+                val m = QtMsg.Message(
+                    msg.optString("kind", "info"), msg.optString("title", ""),
+                    msg.optString("text", ""), msg.optInt("id")
+                )
+                message = m
+                lastMessage = m
+            }
             "filedialog" -> {
                 val mode = msg.optString("mode", "open")
                 pendingFile = QtMsg.FileDialog(
@@ -188,6 +206,7 @@ object QtGuiServer {
 
     fun close() {
         visible = false
+        message = null
         tree = null
     }
 
@@ -205,6 +224,7 @@ object QtGuiServer {
     }
 
     fun clearMessage() {
+        message = null
         lastMessage = null
     }
 }

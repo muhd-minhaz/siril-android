@@ -196,7 +196,7 @@ void check_python_flag();
 void kill_all_python_scripts(); // Used to prepare for resetting the venv
 
 gboolean get_script_thread_run();
-void wait_for_script_thread();
+gpointer wait_for_script_thread();
 
 gboolean end_generic(gpointer arg);
 guint siril_add_idle(GSourceFunc idle_function, gpointer data);

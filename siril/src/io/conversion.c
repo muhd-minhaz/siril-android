@@ -57,6 +57,24 @@
 
 static unsigned int supported_filetypes = 0;	// initialized by initialize_converters()
 
+// cfitsio global state is not thread-safe unless built with _REENTRANT.
+// When fits_is_reentrant() is false, the conversion scheduler and worker
+// still both use cfitsio (the scheduler probes each input with
+// fitseq_is_fitseq, the worker reads/writes files or copies FITS on symlink
+// failure), so serialise their cfitsio access explicitly. On reentrant
+// builds the lock is a no-op and conversion stays fully parallel.
+static GMutex conversion_cfitsio_mutex;
+
+static void lock_cfitsio(void) {
+	if (!fits_is_reentrant())
+		g_mutex_lock(&conversion_cfitsio_mutex);
+}
+
+static void unlock_cfitsio(void) {
+	if (!fits_is_reentrant())
+		g_mutex_unlock(&conversion_cfitsio_mutex);
+}
+
 // NULL-terminated array, initialized by initialize_converters(), used only by stat_file
 char *supported_extensions[MAX_EXTENSIONS];
 
@@ -669,11 +687,15 @@ gpointer convert_thread_worker(gpointer p) {
 	g_mutex_init(&args->pool_mutex);
 	g_cond_init(&args->pool_cond);
 	args->pool = g_thread_pool_new(pool_worker, &convert, 1, FALSE, NULL);
+	lock_cfitsio();
 	open_next_input_seq(&convert);
 	open_next_output_seq(args, &convert);
+	unlock_cfitsio();
 	do {
 		struct reader_data *reader = calloc(1, sizeof(struct reader_data));
+		lock_cfitsio();
 		seqread_status rstatus = get_next_read_details(&convert, reader);
+		unlock_cfitsio();
 		if (rstatus == GOT_READ_ERROR) {
 			siril_debug_print("got reader error\n");
 			free(reader);
@@ -683,9 +705,11 @@ gpointer convert_thread_worker(gpointer p) {
 		g_atomic_int_inc(&convert.nb_input_images);
 
 		writer = calloc(1, sizeof(struct writer_data));
+		lock_cfitsio();
 		seqwrite_status wstatus = get_next_write_details(args, &convert, writer,
 				rstatus == GOT_OK_LAST_IN_SEQ || rstatus == GOT_OK_LAST_IN_SEQ_LAST_FILE,
 				rstatus == GOT_OK_LAST_IN_SEQ_LAST_FILE || rstatus == GOT_OK_LAST_FILE);
+		unlock_cfitsio();
 		if (wstatus == GOT_WRITE_ERROR) {
 			siril_debug_print("got writer error\n");
 			free(reader);
@@ -711,7 +735,9 @@ gpointer convert_thread_worker(gpointer p) {
 			break;
 		if (rstatus == GOT_OK_LAST_IN_SEQ || rstatus == GOT_OK_FILE) {
 			siril_debug_print("last image of the sequence reached, opening next sequence\n");
+			lock_cfitsio();
 			open_next_input_seq(&convert);
+			unlock_cfitsio();
 		}
 		// reader is freed elsewhere
 	} while (com.run_thread);
@@ -1072,7 +1098,7 @@ static void handle_error(struct readwrite_data *rwdata) {
 	free(rwdata);
 }
 
-static void pool_worker(gpointer data, gpointer user_data) {
+static void pool_worker_impl(gpointer data, gpointer user_data) {
 	struct readwrite_data *rwdata = (struct readwrite_data *)data;
 	convert_status *conv = (convert_status *)user_data;
 	seqread_status read_status;
@@ -1141,6 +1167,12 @@ static void pool_worker(gpointer data, gpointer user_data) {
 		(double)g_atomic_int_get(&conv->nb_input_images);
 	set_progress_bar_data(NULL, percent);
 	return;
+}
+
+static void pool_worker(gpointer data, gpointer user_data) {
+	lock_cfitsio();
+	pool_worker_impl(data, user_data);
+	unlock_cfitsio();
 }
 
 static seqwrite_status get_next_write_details(struct _convert_data *args, convert_status *conv,

@@ -390,7 +390,11 @@ private fun SequencePanel(
                 controller.sequences.indexOf(selectedSequence).coerceAtLeast(0),
                 { onSelectSequence(controller.sequences[it]) })
         }
+        CcLabel("Loaded: ${controller.loadedSequence ?: "none"}")
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            CcButton("Load sequence", enabled = selectedSequence.isNotBlank()) {
+                controller.loadSequence(selectedSequence)
+            }
             CcButton("Clean Sequence", enabled = selectedSequence.isNotBlank()) {
                 controller.run("seqclean $selectedSequence", false)
             }
@@ -399,7 +403,6 @@ private fun SequencePanel(
             }
         }
         CcButton("Search sequences") {
-            controller.runAll(listOf("cd ${controller.workDir.absolutePath}"))
             controller.refreshSequences()
         }
     }
