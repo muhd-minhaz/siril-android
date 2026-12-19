@@ -16,6 +16,7 @@
     <application
         android:label="Siril"
         android:extractNativeLibs="true"
+        android:requestLegacyExternalStorage="true"
         android:allowBackup="false"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.NoActionBar">

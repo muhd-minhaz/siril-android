@@ -1,9 +1,14 @@
 package org.siril.android.ui
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
 import android.provider.DocumentsContract
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -73,8 +78,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
+import org.siril.android.NativeBridge
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -256,17 +263,88 @@ fun SirilMainScreen(
     // SAF tree picker for "Change Working Directory". Android does not hand
     // out raw paths, but external-storage tree URIs encode them as
     // "primary:Download" (or "raw:/storage/..."), which we can map back.
+    // The engine needs a real filesystem path, and a path under /storage is
+    // only readable with All-files access (or, on Android 10, the legacy
+    // storage permission), so ask for it before running `cd` and apply the
+    // pending directory once the user returns.
+    var pendingCwdPath by remember { mutableStateOf<String?>(null) }
+
+    fun commitCwd(path: String) {
+        val dir = File(path)
+        if (!dir.isDirectory) {
+            controller.appendLog("ERROR: working directory not found: $path")
+            return
+        }
+        if (Build.VERSION.SDK_INT >= 30 && path.startsWith("/storage/") &&
+            !Environment.isExternalStorageManager()) {
+            controller.appendLog(
+                "ERROR: no access to $path - grant All files access first"
+            )
+            return
+        }
+        if (!dir.canRead()) {
+            controller.appendLog("ERROR: working directory is not readable: $path")
+            return
+        }
+        cwdPath = path
+        controller.appendLog("Working directory: $path")
+        controller.run("cd \"$path\"", false)
+    }
+
+    val storageLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        val path = pendingCwdPath
+        pendingCwdPath = null
+        if (path != null) commitCwd(path)
+    }
+
+    val legacyStorageLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val path = pendingCwdPath
+        pendingCwdPath = null
+        if (granted && path != null) commitCwd(path)
+        else if (path != null) controller.appendLog(
+            "ERROR: storage permission denied - cannot use $path"
+        )
+    }
+
+    fun requestCwd(path: String) {
+        val external = path.startsWith("/storage/")
+        if (external && Build.VERSION.SDK_INT >= 30 &&
+            !Environment.isExternalStorageManager()) {
+            pendingCwdPath = path
+            val intent = Intent(
+                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                Uri.parse("package:${context.packageName}")
+            )
+            try {
+                storageLauncher.launch(intent)
+            } catch (_: Exception) {
+                storageLauncher.launch(
+                    Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+                )
+            }
+            return
+        }
+        if (external && Build.VERSION.SDK_INT < 30 &&
+            context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
+            PackageManager.PERMISSION_GRANTED) {
+            pendingCwdPath = path
+            legacyStorageLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            return
+        }
+        commitCwd(path)
+    }
+
     val cwdLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
         if (uri != null) {
             val path = treeUriToPath(uri)
-            if (path != null) {
-                cwdPath = path
-                controller.run("cd \"$path\"", false)
-            } else {
-                controller.appendLog("ERROR: could not resolve the selected directory")
-            }
+            if (path != null) requestCwd(path)
+            else controller.appendLog("ERROR: could not resolve the selected directory")
         }
     }
 
@@ -430,11 +508,33 @@ fun SirilMainScreen(
             scope.launch {
                 postDialog = null
                 QtGuiServer.close()
+                // A Python script may have loaded/stacked the final image;
+                // show it and pick up any new sequences it produced.
+                controller.refreshPreview()
+                controller.refreshSequences()
             }
         }
         onDispose {
             QtGuiServer.onShow = null
             QtGuiServer.onClose = null
+        }
+    }
+
+    // While a docked Python GUI is open, its siril.iface.cmd() calls run
+    // directly against the engine. Poll the cheap Python-command epoch so a
+    // loaded/stacked result and newly created sequences appear in the app.
+    LaunchedEffect(postDialog) {
+        if (postDialog == "qt-gui") {
+            var seen = NativeBridge.getEngineEpoch()
+            while (true) {
+                delay(350)
+                val now = NativeBridge.getEngineEpoch()
+                if (now != seen) {
+                    seen = now
+                    controller.refreshPreview()
+                    controller.refreshSequences()
+                }
+            }
         }
     }
 
@@ -786,6 +886,8 @@ private fun RightPane(
             ) {
                 QtGuiScreen(onClose = {
                     QtGuiServer.close()
+                    controller.refreshPreview()
+                    controller.refreshSequences()
                     onCloseDialog()
                 })
             }
