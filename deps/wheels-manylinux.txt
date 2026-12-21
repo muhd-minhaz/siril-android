@@ -1,0 +1,13 @@
+# aarch64 manylinux wheels that are repacked for Android by
+# tools/patch_manylinux.py.  They are not importable as downloaded (glibc
+# SONAMEs and symbol versions), so fetch_deps downloads and patches them into
+# deps/python/site-manylinux, which is merged into python-site.zip.
+#
+# URL                                                              SHA-256
+https://files.pythonhosted.org/packages/80/ab/6b1d8906859bd79a9927423f006250b45e096070dc0e9d0c32523785822f/astropy-8.0.3-cp311-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl 817043eec088715251c935a913c81cebe06e7937d7b3eea1ff3844839641836c
+https://files.pythonhosted.org/packages/cb/96/b6210fc624123c8ae13e1eecb68fb75e3f3adff216d95eee1c7b05843e3e/pyerfa-2.0.1.5-cp39-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.whl b0603e8e1b839327d586c8a627cdc634b795e18b007d84f0cda5500a0908254e
+https://files.pythonhosted.org/packages/83/9e/f388124cf9997a2dc77183ad6676851f469aac3d3c67c5822d5d4326b447/astropy_iers_data-0.2026.12.14.0.39.43-py3-none-any.whl cb95ac07bebb369855afcaeaf2172149be40968bd0f8f7e4f2b4edbc72069bb3
+https://files.pythonhosted.org/packages/e8/84/61687654a726c5a28b92f74c70745ee9bf769167e0222135399fe183abbe/pyyaml-6.0.5.tar.gz 0a4ff1cc504d5eb9d6b29df2b701379809d9a98a6d30c09a0ae135feb9b3b5f4
+https://files.pythonhosted.org/packages/e1/3d/0cde0db89ac8dd4e5347322470530298915739f7e9b356b01c1939de8c4f/astropy_healpix-2.0.1-cp310-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl 179119d5a69e7b9245919cbe04c3e6bf0a485516b36c29f3402951aad5452251
+https://files.pythonhosted.org/packages/67/79/a4e91872ab60f5e89bfad3e996ea7dc74a30f27253faf95865771225ccba/lz4-4.4.5-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl 3b84a42da86e8ad8537aabef062e7f661f4a877d1c74d65606c49d835d36d668
+https://files.pythonhosted.org/packages/c3/16/33919732ea21f119cb1e5dbb41e91560e819a9fb2ca865cb0a1a778ae96b/pywavelets-1.10.0-cp314-cp314-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl 6457cee6d84efb9e649dabb14ad0ce251b562552cd889db814cc3bf06847730a

@@ -6,10 +6,11 @@ linked against the versioned names (libssl.so.3, libcrypto.so.3, ...).
 Android's dynamic linker does not consult LD_LIBRARY_PATH for names inside
 permitted-directory namespaces, so the versioned lookups fail at dlopen time.
 
-This tool patches the DT_NEEDED strings in the bundled extension modules so
-they reference the unversioned soname that actually exists in jniLibs. The
-strings live in .dynstr; replacing "libssl.so.3" with "libssl.so" is shorter,
-so the remainder is NUL-padded in place and the string table stays valid.
+This tool patches the DT_NEEDED and DT_SONAME strings in the bundled
+libraries so they reference the unversioned soname that actually exists in
+jniLibs (or the renamed OpenSSL 4 libraries). The strings live in .dynstr;
+replacing "libssl.so.3" with "libssl.so" is shorter, so the remainder is
+NUL-padded in place and the string table stays valid.
 
 Usage: python tools/patch_sonames.py [--dry-run]
 """
@@ -23,8 +24,16 @@ JNI_LIBS = os.path.join(HERE, "..", "android", "app", "src", "main", "jniLibs", 
 DT_NULL = 0
 DT_NEEDED = 1
 DT_STRTAB = 5
+DT_SONAME = 14
 SHT_DYNAMIC = 6
 PT_LOAD = 1
+
+# Python 3.14 links OpenSSL 4 while the engine/libcurl link OpenSSL 3; see
+# tools/fetch_deps.py PYTHON_RENAMED_LIBS.
+RENAMES = {
+    "libssl.so.4": "libssl4.so",
+    "libcrypto.so.4": "libcrypto4.so",
+}
 
 
 def parse_elf(data):
@@ -63,24 +72,45 @@ def vaddr_to_offset(segs, addr):
     return None
 
 
-def needed_entries(data, sections, segs):
-    """Yield (file_offset_of_string, name) for each DT_NEEDED."""
+def dynamic_strings(data, sections, segs, tag_wanted):
+    """Yield (file_offset_of_string, name) for DT_NEEDED/DT_SONAME entries."""
     for sec in sections:
         if sec["type"] != SHT_DYNAMIC:
             continue
         # For SHT_DYNAMIC, sh_link is the index of the associated string
-        # table (.dynstr), and DT_NEEDED values are offsets into it.
+        # table (.dynstr), and DT_NEEDED/DT_SONAME values are offsets into it.
         str_off = sections[sec["link"]]["offset"]
         count = sec["size"] // 16
         for i in range(count):
             tag, val = struct.unpack_from("<qQ", data, sec["offset"] + i * 16)
             if tag == DT_NULL:
                 break
-            if tag != DT_NEEDED:
+            if tag != tag_wanted:
                 continue
             name_off = str_off + val
             end = data.index(b"\x00", name_off)
             yield name_off, data[name_off:end].decode()
+
+
+def needed_entries(data, sections, segs):
+    """Yield (file_offset_of_string, name) for each DT_NEEDED."""
+    return dynamic_strings(data, sections, segs, DT_NEEDED)
+
+
+def _rewrite(data, off, name, available):
+    if name in RENAMES and RENAMES[name] in available:
+        new = RENAMES[name]
+    elif ".so." in name:
+        new = name.split(".so.")[0] + ".so"
+        if new not in available or new == name:
+            return None
+    else:
+        return None
+    raw = name.encode()
+    if len(new) > len(raw):
+        return None
+    data[off:off + len(raw)] = new.encode() + b"\x00" * (len(raw) - len(new))
+    return new
 
 
 def patch_file(path, available, dry_run):
@@ -91,15 +121,11 @@ def patch_file(path, available, dry_run):
         return []
     sections, segs = parsed
     changes = []
-    for off, name in needed_entries(data, sections, segs):
-        base = name.split(".so.")[0] + ".so" if ".so." in name else None
-        if base and base in available and base != name:
-            raw = name.encode()
-            new = base.encode()
-            if len(new) > len(raw):
-                continue
-            data[off:off + len(raw)] = new + b"\x00" * (len(raw) - len(new))
-            changes.append((name, base))
+    for tag in (DT_NEEDED, DT_SONAME):
+        for off, name in dynamic_strings(data, sections, segs, tag):
+            new = _rewrite(data, off, name, available)
+            if new:
+                changes.append((name, new))
     if changes and not dry_run:
         with open(path, "wb") as f:
             f.write(data)

@@ -5,13 +5,15 @@ packages. On Android those installs work now (TLS/pip fixed), but requiring a
 network round-trip before the first run makes scripts feel broken and fails
 offline. We pre-seed the common ones into filesDir/python-user instead.
 
-Binary dependencies (astropy, scipy, opencv, matplotlib, torch, pillow, ...)
-have no Android wheels and are deliberately absent: they cannot be fixed by
-bundling.
+The compiled packages (numpy, scipy, Pillow, astropy, matplotlib, ...) come
+from the Termux and manylinux stages in ``tools/fetch_deps.py``. This bundle
+only carries their pure-Python dependencies plus the small script helpers
+(pytz, tifffile, astroquery, asdf, ...).
 
 Usage: python tools/build_python_extra.py
 """
 import os
+import re
 import shutil
 import zipfile
 
@@ -24,9 +26,29 @@ OUT = os.path.join(HERE, "..", "android", "app", "src", "main", "assets",
 # Wheel filenames are taken from deps/pure-wheels; keep the list explicit so a
 # stray platform wheel is never bundled.
 PACKAGES = [
+    # Script helpers and the pure-Python dependencies of bundled packages.
     "pytz", "tifffile", "platformdirs", "appdirs", "tzlocal", "send2trash",
     "exifread", "largestinteriorrectangle", "imageio",
+    # matplotlib (bundled from Termux) imports these at startup.
+    "fonttools", "cycler", "pyparsing", "python-dateutil", "six",
+    # astroquery and its pure-Python dependency tree.
+    "astroquery", "pyvo", "keyring", "beautifulsoup4", "soupsieve",
+    "html5lib", "webencodings", "jaraco.classes", "jaraco.functools",
+    "jaraco.context", "more-itertools", "typing-extensions",
+    # ASDF/GWCS used by Roman and space-telescope scripts.
+    "asdf", "asdf-standard", "asdf-astropy", "asdf-coordinates-schemas",
+    "asdf-transform-schemas", "asdf-wcs-schemas", "gwcs", "jmespath",
+    "semantic-version", "attrs",
+    # Watchdog (StorageFriendlyStacking), qtpy/qt-themes (Naztronomy).
+    "watchdog", "qt-themes", "qtpy",
 ]
+
+
+def _dist(name):
+    """Distribution name of a wheel filename or package, PEP 503-normalised."""
+    if name.endswith(".whl"):
+        name = name.split("-", 1)[0]
+    return re.sub(r"[-_.]+", "-", name).lower()
 
 TIFFILE_INIT = '''"""Alias for scripts that import ``tiffile`` (a common typo)."""
 from tifffile import *  # noqa: F401,F403
@@ -47,11 +69,11 @@ def main():
     os.makedirs(STAGE)
 
     wanted = [f for f in os.listdir(WHEELS)
-              if f.endswith(".whl") and any(f.lower().startswith(p.lower() + "-")
-                                            for p in PACKAGES)]
+              if f.endswith(".whl")
+              and _dist(f) in {_dist(p) for p in PACKAGES}]
     if len(wanted) != len(PACKAGES):
-        missing = [p for p in PACKAGES
-                   if not any(f.lower().startswith(p.lower() + "-") for f in wanted)]
+        have = {_dist(f) for f in wanted}
+        missing = [p for p in PACKAGES if _dist(p) not in have]
         raise SystemExit("missing wheels: " + ", ".join(missing))
 
     for name in sorted(wanted):

@@ -426,18 +426,14 @@ def _stream_output(process):
 # android_* wheel for them and there is no compiler/toolchain on the device.
 # Attempting pip anyway means a multi-minute source build that always fails,
 # so fail immediately with a message a script (or the user) can act on.
-# numpy, scipy and onnxruntime are not listed: they are packaged from Termux
-# (tools/fetch_deps.py) and import normally.
+# numpy, scipy, onnxruntime, matplotlib, Pillow and psutil are not listed:
+# they are packaged from Termux (tools/fetch_deps.py) and import normally.
 _ANDROID_UNAVAILABLE = {
-    "astropy": "Astropy needs compiled C extensions and has no Android build.",
-    "pyerfa": "pyerfa (astropy dependency) has no Android build.",
-    "astropy-healpix": "astropy-healpix needs Astropy, which has no Android build.",
-    "astroquery": "astroquery depends on Astropy, which has no Android build.",
     "opencv-python": "OpenCV has no Android wheel for Python.",
     "opencv-contrib-python": "OpenCV has no Android wheel for Python.",
-    "matplotlib": "Matplotlib has no Android wheel.",
-    "pillow": "Pillow has no Android wheel (Termux's package can be bundled instead).",
-    "psutil": "psutil has no Android wheel (Termux's package can be bundled instead).",
+    "pyside6": "PySide6 has no Android wheel; use PyQt6.",
+    "pillow": "Pillow is bundled from the Termux package; pip cannot replace it.",
+    "psutil": "psutil is bundled from the Termux package; pip cannot replace it.",
     "pandas": "pandas has no Android wheel.",
     "numba": "numba requires LLVM and has no Android build.",
     "scikit-image": "scikit-image needs compiled extensions with no Android build.",
@@ -447,11 +443,11 @@ _ANDROID_UNAVAILABLE = {
     "torch": "PyTorch must be installed from the Termux package, not pip.",
     "torchvision": "torchvision has no Android build.",
     "torch-directml": "torch-directml is Windows-only (DirectML).",
-    "pywavelets": "PyWavelets has no Android wheel.",
     "sep": "sep has no Android wheel.",
     "astroalign": "astroalign has no Android wheel.",
-    "gaiaxpy": "GaiaXPy depends on Astropy, which has no Android build.",
-    "photutils": "photutils depends on Astropy, which has no Android build.",
+    "gaiaxpy": "GaiaXPy needs compiled extensions with no Android build.",
+    "photutils": "photutils has no Android build.",
+    "vispy": "Vispy has no Android platform support or OpenGL backend.",
 }
 
 

@@ -25,6 +25,7 @@ libandroid-posix-semaphore
 libandroid-shmem
 libandroid-support
 libaom
+libavif
 libbz2
 libc++
 libcairo
@@ -37,6 +38,7 @@ libffi
 libgraphite
 libheif
 libiconv
+libimagequant
 libinih
 libjasper
 libjpeg-turbo
@@ -48,6 +50,7 @@ libnghttp3
 libngtcp2
 libpixman
 libpng
+libraqm
 librav1e
 libraw
 libre2
@@ -55,6 +58,7 @@ libssh2
 libtiff
 libunistring
 libwayland
+libwebp
 libx11
 libx264
 libx265
@@ -71,13 +75,21 @@ libxrandr
 libxrender
 littlecms
 ncurses
+# OpenSSL 4 for Python 3.14; openssl3 supplies the OpenSSL 3 libraries that
+# libcurl/libssh2 need (both are kept, see _pin_openssl3_links).
 openssl
+openssl3
+# openjpeg and svt-av1 are the image/AV1 codecs Pillow's extensions link.
+openjpeg
 pango
 pcre2
+# libqhull_r is the Delaunay/triangulation backend of matplotlib's _qhull.
+qhull
 # python-onnxruntime is a monolithic extension module: it links protobuf-lite,
 # re2 and abseil but not libonnxruntime.so, so the 24 MB `onnxruntime` package
 # is not downloaded.
 libprotobuf
+svt-av1
 wcslib
 zlib
 zstd
