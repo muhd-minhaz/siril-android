@@ -531,6 +531,28 @@ class _EnumVal(int):
     value JSON-serialisable and usable wherever Qt expects a number, while
     chained lookups keep working.
     """
+    @property
+    def value(self):
+        return int(self)
+
+    @property
+    def name(self):
+        return str(int(self))
+
+    def __call__(self, value=0, *args):
+        """Allow ``Qt.SomeEnum.Member(...)``-style enum constructors.
+
+        PyQt6 enums are callable (``Qt.ToolBarArea(val)``) and matplotlib's Qt
+        backend uses that form. Unknown enum namespaces resolve to _EnumVal,
+        so making it callable keeps those expressions working.
+        """
+        if isinstance(value, int):
+            return _EnumVal(int(value))
+        try:
+            return _EnumVal(int(value))
+        except Exception:
+            return _EnumVal(0)
+
     def __getattr__(self, name):
         if name.startswith('_'):
             raise AttributeError(name)
@@ -538,6 +560,26 @@ class _EnumVal(int):
 
 
 class _EnumMeta(type):
+    def __new__(mcls, name, bases, ns):
+        # PyQt6 enum members are not plain ints: they expose ``.value`` and
+        # ``__members__``. Wrap integer constants so code such as matplotlib's
+        # qt_compat (operator.attrgetter("value")) works against the shim.
+        for key, val in list(ns.items()):
+            if not key.startswith('_') and type(val) is int:
+                ns[key] = _EnumVal(val)
+        return super().__new__(mcls, name, bases, ns)
+
+    def __call__(cls, value=0, *args, **kwargs):
+        # Enum classes are callable in PyQt6 (Qt.AlignmentFlag(1)). Classes
+        # with real behaviour (QKeySequence, QPalette, ...) define __init__ and
+        # keep normal construction.
+        if cls.__dict__.get('__init__') is not None:
+            return super().__call__(value, *args, **kwargs)
+        try:
+            return _EnumVal(int(value))
+        except Exception:
+            return _EnumVal(0)
+
     def __getattr__(cls, name):
         return _EnumVal(0)
 
@@ -805,22 +847,82 @@ class QTextCursor:
 
 
 class QColor:
+    _NAMED = {
+        'transparent': (0, 0, 0, 0), 'black': (0, 0, 0), 'white': (255, 255, 255),
+        'red': (255, 0, 0), 'green': (0, 128, 0), 'blue': (0, 0, 255),
+        'yellow': (255, 255, 0), 'cyan': (0, 255, 255), 'magenta': (255, 0, 255),
+        'gray': (128, 128, 128), 'grey': (128, 128, 128),
+        'lightgray': (211, 211, 211), 'lightgrey': (211, 211, 211),
+        'darkgray': (169, 169, 169), 'darkgrey': (169, 169, 169),
+        'orange': (255, 165, 0), 'purple': (128, 0, 128),
+    }
+
     def __init__(self, *args):
         if len(args) >= 3:
-            self.r, self.g, self.b = args[0], args[1], args[2]
-            self.a = args[3] if len(args) > 3 else 255
+            self.r, self.g, self.b = int(args[0]), int(args[1]), int(args[2])
+            self.a = int(args[3]) if len(args) > 3 else 255
+        elif len(args) == 1 and isinstance(args[0], QColor):
+            self.r, self.g, self.b, self.a = args[0].r, args[0].g, args[0].b, args[0].a
         elif len(args) == 1 and isinstance(args[0], str):
-            s = args[0].lstrip('#')
-            try:
-                self.r = int(s[0:2], 16); self.g = int(s[2:4], 16); self.b = int(s[4:6], 16)
-                self.a = int(s[6:8], 16) if len(s) >= 8 else 255
-            except Exception:
-                self.r = self.g = self.b = self.a = 255
+            raw = args[0].strip()
+            low = raw.lower()
+            if low in self._NAMED:
+                vals = self._NAMED[low]
+                self.r, self.g, self.b = vals[:3]
+                self.a = vals[3] if len(vals) > 3 else 255
+            else:
+                s = raw.lstrip('#')
+                try:
+                    if len(s) == 3:
+                        self.r = int(s[0] * 2, 16); self.g = int(s[1] * 2, 16); self.b = int(s[2] * 2, 16)
+                        self.a = 255
+                    else:
+                        self.r = int(s[0:2], 16); self.g = int(s[2:4], 16); self.b = int(s[4:6], 16)
+                        self.a = int(s[6:8], 16) if len(s) >= 8 else 255
+                except Exception:
+                    self.r = self.g = self.b = self.a = 255
         else:
             self.r = self.g = self.b = self.a = 255
 
+    @classmethod
+    def fromHsvF(cls, h=0.0, s=0.0, v=0.0, a=1.0):
+        import colorsys
+        r, g, b = colorsys.hsv_to_rgb(float(h) % 1.0, max(0.0, min(1.0, float(s))),
+                                       max(0.0, min(1.0, float(v))))
+        return cls(int(round(r * 255)), int(round(g * 255)), int(round(b * 255)),
+                   int(round(max(0.0, min(1.0, float(a))) * 255)))
+
+    @classmethod
+    def fromRgbF(cls, r=0.0, g=0.0, b=0.0, a=1.0):
+        return cls(int(round(float(r) * 255)), int(round(float(g) * 255)),
+                   int(round(float(b) * 255)), int(round(float(a) * 255)))
+
     def setAlpha(self, a): self.a = a
     def alpha(self): return self.a
+    def alphaF(self): return self.a / 255.0
+    def red(self): return self.r
+    def green(self): return self.g
+    def blue(self): return self.b
+    def redF(self): return self.r / 255.0
+    def greenF(self): return self.g / 255.0
+    def blueF(self): return self.b / 255.0
+    def setRed(self, v): self.r = int(v)
+    def setGreen(self, v): self.g = int(v)
+    def setBlue(self, v): self.b = int(v)
+    def setRgb(self, r, g, b, a=255): self.r, self.g, self.b, self.a = int(r), int(g), int(b), int(a)
+    def value(self): return max(self.r, self.g, self.b)
+    def valueF(self): return self.value() / 255.0
+    def getHsvF(self):
+        import colorsys
+        h, s, v = colorsys.rgb_to_hsv(self.r / 255.0, self.g / 255.0, self.b / 255.0)
+        return (h, s, v, self.a / 255.0)
+    def lighter(self, factor=150):
+        f = max(1, int(factor))
+        return QColor(min(255, self.r * f // 100), min(255, self.g * f // 100),
+                      min(255, self.b * f // 100), self.a)
+    def darker(self, factor=200):
+        f = max(1, int(factor))
+        return QColor(self.r * 100 // f, self.g * 100 // f, self.b * 100 // f, self.a)
     def name(self): return '#%02x%02x%02x' % (self.r, self.g, self.b)
     def isValid(self): return True
 
@@ -1287,6 +1389,45 @@ class QApplication:
 
     @staticmethod
     def instance(): return _app
+
+    @staticmethod
+    def setStyle(style='Fusion'):
+        global _app
+        if _app is not None:
+            _app._style = style
+        return None
+
+    @staticmethod
+    def style():
+        global _app
+        if _app is not None:
+            _app._style_name = getattr(_app, '_style_name', 'Fusion')
+        try:
+            return globals().get('QStyle', _NoOp)()
+        except Exception:
+            return _NoOp()
+
+    @staticmethod
+    def setPalette(palette):
+        global _app
+        _app_palette = palette
+        if _app is not None:
+            _app._palette = palette
+        return None
+
+    @staticmethod
+    def palette():
+        global _app
+        if _app is not None and getattr(_app, '_palette', None) is not None:
+            return _app._palette
+        p = globals().get('_app_palette')
+        if p is not None:
+            return p
+        try:
+            return QPalette()
+        except Exception:
+            return _NoOp()
+
     @staticmethod
     def primaryScreen():
         return _primary_screen()
@@ -1307,8 +1448,6 @@ class QApplication:
             raise AttributeError(name)
         return _NoOp()
     def setStyleSheet(self, s): pass
-    def setStyle(self, s): pass
-    def style(self): return _NoOp()
     def setApplicationName(self, s): pass
     def setOrganizationName(self, s): pass
     def setApplicationVersion(self, s): pass
@@ -1412,7 +1551,23 @@ class QLayout(QObject):
     def addSpacing(self, n): self._items.append({'type': 'spacing', 'props': {'h': n}})
     def addItem(self, item): self._items.append(item)
     def setContentsMargins(self, *a):
-        self._margins = a[:4] if len(a) >= 4 else (a[0], a[0], a[0], a[0])
+        if len(a) == 1 and hasattr(a[0], 'left'):
+            m = a[0]
+            self._margins = (m.left(), m.top(), m.right(), m.bottom())
+        else:
+            self._margins = tuple(a[:4]) if len(a) >= 4 else (a[0], a[0], a[0], a[0])
+    def contentsMargins(self):
+        return QMargins(*self._margins)
+    def getContentsMargins(self):
+        return tuple(self._margins)
+    def horizontalSpacing(self):
+        return self._spacing if self._spacing else 6
+    def verticalSpacing(self):
+        return self._spacing if self._spacing else 6
+    def spacing(self):
+        return self._spacing
+    def setHorizontalSpacing(self, n): self._spacing = n
+    def setVerticalSpacing(self, n): self._spacing = n
     def setSpacing(self, n): self._spacing = n
     def count(self): return len(self._items)
     def itemAt(self, i): return self._items[i]
@@ -1597,6 +1752,15 @@ class QWidget(QObject):
         except Exception:
             return _NoOp()
 
+    def frameWidth(self):
+        return 1
+
+    def lineWidth(self):
+        return 1
+
+    def contentsRect(self):
+        return QRect(0, 0, 100, 100)
+
     def style(self):
         global _style_singleton
         if _style_singleton is None:
@@ -1608,9 +1772,13 @@ class QWidget(QObject):
 
     def palette(self):
         try:
-            return QPalette()
+            p = self.__dict__.get('_palette')
+            return p if p is not None else QPalette()
         except Exception:
             return _NoOp()
+
+    def setPalette(self, p):
+        self.__dict__['_palette'] = p
 
     def window(self):
         w = self
@@ -1940,6 +2108,10 @@ class QComboBox(QWidget):
         return self.itemText(i)
     def currentIndex(self): return self._props.get('currentIndex', -1)
     def setCurrentIndex(self, i):
+        try:
+            i = int(i)
+        except (TypeError, ValueError):
+            return
         if i < 0 or i >= len(self._items):
             return
         self._set('currentIndex', i)
@@ -1949,10 +2121,18 @@ class QComboBox(QWidget):
         idx = self.findText(t)
         if idx >= 0:
             self.setCurrentIndex(idx)
-    def findText(self, t):
+    def findText(self, t, *a):
         for i, item in enumerate(self._items):
             if item.text() == t:
                 return i
+        return -1
+    def findData(self, data, role=0x0100, *a):
+        for i, item in enumerate(self._items):
+            try:
+                if item.data(role) == data:
+                    return i
+            except Exception:
+                continue
         return -1
     def itemData(self, i):
         obj = self.item(i)
@@ -2180,6 +2360,45 @@ class QStackedLayout(QLayout):
 
 
 class QGraphicsItem(QObject):
+    class GraphicsItemFlag(_Enum):
+        ItemIsMovable = 1
+        ItemIsSelectable = 2
+        ItemIsFocusable = 4
+        ItemClipsToShape = 8
+        ItemClipsChildrenToShape = 16
+        ItemIgnoresTransformations = 32
+        ItemIgnoresParentOpacity = 64
+        ItemDoesntPropagateOpacityToChildren = 128
+        ItemStacksBehindParent = 256
+        ItemHasNoContents = 512
+        ItemSendsGeometryChanges = 1024
+        ItemAcceptsInputMethod = 2048
+        ItemIsPanel = 4096
+        ItemSendsScenePositionChanges = 8192
+        ItemContainsChildItems = 16384
+
+    class GraphicsItemChange(_Enum):
+        ItemEnabledChange = 1
+        ItemEnabledHasChanged = 2
+        ItemVisibleChange = 3
+        ItemVisibleHasChanged = 4
+        ItemPositionChange = 5
+        ItemPositionHasChanged = 6
+        ItemSelectionChange = 7
+        ItemSelectionHasChanged = 8
+        ItemZValueChange = 9
+        ItemZValueHasChanged = 10
+        ItemOpacityChange = 11
+        ItemOpacityHasChanged = 12
+        ItemRotationChange = 13
+        ItemRotationHasChanged = 14
+        ItemScaleChange = 15
+        ItemScaleHasChanged = 16
+        ItemTransformChange = 17
+        ItemTransformHasChanged = 18
+        ItemSelectedChange = 27
+        ItemSelectedHasChanged = 28
+
     def __init__(self):
         super().__init__()
         self._id = next(_ids)
@@ -2222,6 +2441,41 @@ class QGraphicsScene(QObject):
 
     def addPixmap(self, p):
         it = QGraphicsPixmapItem(p)
+        self.addItem(it)
+        return it
+
+    def addLine(self, *a):
+        it = QGraphicsLineItem(*a)
+        self.addItem(it)
+        return it
+
+    def addRect(self, *a):
+        it = QGraphicsRectItem(*a)
+        self.addItem(it)
+        return it
+
+    def addEllipse(self, *a):
+        it = QGraphicsEllipseItem(*a)
+        self.addItem(it)
+        return it
+
+    def addPath(self, *a):
+        it = QGraphicsPathItem(*a)
+        self.addItem(it)
+        return it
+
+    def addPolygon(self, *a):
+        it = QGraphicsPolygonItem(*a)
+        self.addItem(it)
+        return it
+
+    def addSimpleText(self, text, *a):
+        it = QGraphicsSimpleTextItem(text, *a)
+        self.addItem(it)
+        return it
+
+    def addText(self, text, *a):
+        it = QGraphicsSimpleTextItem(text, *a)
         self.addItem(it)
         return it
 
@@ -2430,11 +2684,16 @@ class QScrollArea(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._inner = None
+        self._viewport = QWidget()
+
     def setWidget(self, w):
         self._inner = w
         self._children.append(w)
         _send({'t': 'tree', 'root': self.to_json()})
     def widget(self): return self._inner
+    def viewport(self): return self._viewport
+    def horizontalScrollBar(self): return QScrollBar()
+    def verticalScrollBar(self): return QScrollBar()
     def setWidgetResizable(self, b): self._set('resizable', b)
     def setHorizontalScrollBarPolicy(self, p): pass
     def setVerticalScrollBarPolicy(self, p): pass
@@ -2458,41 +2717,165 @@ class QSplitter(QWidget):
 
 class QToolBar(QWidget):
     _widget_type = 'toolbar'
-    def addAction(self, a):
-        if isinstance(a, QAction):
-            self._children.append(a)
-    def addSeparator(self): pass
+
+    def __init__(self, parent=None, *a, **k):
+        super().__init__(parent, *a, **k)
+        self._tool_actions = []
+
+    def addAction(self, *args):
+        if len(args) == 1 and isinstance(args[0], QAction):
+            act = args[0]
+        elif len(args) >= 2:
+            # (icon, text[, slot]) or (text, slot)
+            if isinstance(args[0], str) and callable(args[1]):
+                text, slot = args[0], args[1]
+            else:
+                text = str(args[1])
+                slot = args[2] if len(args) > 2 else None
+            act = QAction(text)
+            if slot is not None:
+                try:
+                    act.triggered.connect(slot)
+                except Exception:
+                    pass
+        elif args:
+            act = QAction(str(args[0]))
+        else:
+            act = QAction("")
+        self._tool_actions.append(act)
+        self._children.append(act)
+        return act
+    def insertAction(self, before, action):
+        try:
+            idx = self._tool_actions.index(before)
+            self._tool_actions.insert(idx, action)
+        except ValueError:
+            self._tool_actions.insert(0, action)
+        self._children.append(action)
+        return action
+    def actions(self):
+        return list(self._tool_actions)
+    def addSeparator(self):
+        act = QAction("")
+        act._separator = True
+        self._tool_actions.append(act)
+        return act
+    def addWidget(self, w):
+        act = QAction("")
+        self._tool_actions.append(act)
+        self._children.append(w)
+        return act
+    def insertWidget(self, before, w):
+        act = QAction("")
+        try:
+            idx = self._tool_actions.index(before)
+            self._tool_actions.insert(idx, act)
+        except (ValueError, TypeError):
+            self._tool_actions.append(act)
+        self._children.append(w)
+        return act
     def setMovable(self, b): pass
     def setOrientation(self, o): pass
+    def setIconSize(self, *a): pass
+    def setToolButtonStyle(self, *a): pass
+    def widgetForAction(self, a): return None
+    def clear(self):
+        self._tool_actions = []
+        self._children = []
 
 
 class QAction(QObject):
     triggered = pyqtSignal(bool)
     toggled = pyqtSignal(bool)
+    changed = pyqtSignal()
+    hovered = pyqtSignal()
 
-    def __init__(self, text='', parent=None):
+    def __init__(self, text='', parent=None, checkable=False, *a, **k):
         super().__init__(parent)
-        self._text = text
-        self._checkable = False
-        self._checked = False
-
-    def setText(self, t): self._text = t
+        self._text = str(text)
+        self._checkable = bool(checkable or k.get('checkable', False))
+        self._checked = bool(k.get('checked', False))
+        self._enabled = bool(k.get('enabled', True))
+        self._visible = True
+        self._data = None
+        self._shortcut = None
+        if k.get('icon') is not None:
+            self._icon = k.get('icon')
+        if k.get('toolTip'):
+            self._tip = k['toolTip']
+    def setText(self, t): self._text = str(t)
     def text(self): return self._text
-    def setIcon(self, i): pass
-    def setCheckable(self, b): self._checkable = b
-    def setChecked(self, b): self._checked = b
+    def setIcon(self, i): self._icon = i
+    def icon(self): return getattr(self, '_icon', QIcon())
+    def setIconText(self, t): self._text = str(t)
+    def setCheckable(self, b): self._checkable = bool(b)
+    def isCheckable(self): return self._checkable
+    def setChecked(self, b):
+        b = bool(b)
+        changed = b != self._checked
+        self._checked = b
+        if changed:
+            try:
+                self.toggled.emit(b)
+            except Exception:
+                pass
     def isChecked(self): return self._checked
-    def setToolTip(self, t): pass
-    def setEnabled(self, e): pass
-    def trigger(self): self.triggered.emit(True)
+    def toggle(self): self.setChecked(not self._checked)
+    def setToolTip(self, t): self._tip = str(t)
+    def toolTip(self): return getattr(self, '_tip', '')
+    def setStatusTip(self, t): pass
+    def setEnabled(self, e): self._enabled = bool(e)
+    def isEnabled(self): return self._enabled
+    def setVisible(self, v): self._visible = bool(v)
+    def isVisible(self): return self._visible
+    def setShortcut(self, s): self._shortcut = s
+    def shortcut(self): return self._shortcut
+    def setShortcutContext(self, c): pass
+    def setData(self, d): self._data = d
+    def data(self): return self._data
+    def setMenu(self, m): self._menu = m
+    def menu(self): return getattr(self, '_menu', None)
+    def setSeparator(self, b): pass
+    def trigger(self): self.triggered.emit(self._checked)
+    def activate(self, *a): self.triggered.emit(self._checked)
 
 
 class QMenuBar(QWidget):
     _widget_type = 'menubar'
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._actions = []
     def addMenu(self, title):
-        m = QMenu(title, self)
+        if isinstance(title, QMenu):
+            m = title
+            act = QAction(m._props.get('text', ''))
+        elif isinstance(title, QAction):
+            m = QMenu(title.text(), self)
+            act = title
+        else:
+            m = QMenu(title, self)
+            act = QAction(str(title))
+        act.setMenu(m)
+        self._actions.append(act)
         self._children.append(m)
         return m
+    def addAction(self, *args):
+        if len(args) == 1 and isinstance(args[0], QAction):
+            act = args[0]
+        else:
+            text = args[0] if args else ""
+            act = QAction(str(text))
+            if len(args) > 1 and callable(args[1]):
+                try:
+                    act.triggered.connect(args[1])
+                except Exception:
+                    pass
+        self._actions.append(act)
+        return act
+    def actions(self):
+        return list(self._actions)
+    def clear(self):
+        self._actions = []
 
 
 class QMenu(QWidget):
@@ -2500,11 +2883,69 @@ class QMenu(QWidget):
 
     def __init__(self, title='', parent=None):
         super().__init__(parent)
+        self._actions = []
         self._set('text', str(title), send=False)
-    def addAction(self, a):
-        if isinstance(a, QAction):
-            self._children.append(a)
-    def addSeparator(self): pass
+    def addAction(self, *args):
+        if len(args) == 1 and isinstance(args[0], QAction):
+            act = args[0]
+        elif len(args) == 1 and isinstance(args[0], str):
+            act = QAction(args[0])
+        else:
+            # (icon, text[, slot]) or (text, slot)
+            if len(args) >= 2 and isinstance(args[0], str) and callable(args[1]):
+                act = QAction(args[0])
+                try:
+                    act.triggered.connect(args[1])
+                except Exception:
+                    pass
+            elif len(args) >= 2:
+                text = args[1] if not isinstance(args[0], str) else args[0]
+                act = QAction(text)
+                slot = args[2] if len(args) > 2 else (args[1] if callable(args[1]) else None)
+                if slot is not None:
+                    try:
+                        act.triggered.connect(slot)
+                    except Exception:
+                        pass
+            else:
+                act = QAction(str(args[0]) if args else "")
+        self._actions.append(act)
+        self._children.append(act)
+        return act
+    def addMenu(self, title):
+        m = title if isinstance(title, QMenu) else QMenu(str(title), self)
+        self._children.append(m)
+        return m
+    def addSeparator(self):
+        act = QAction("")
+        act._separator = True
+        self._actions.append(act)
+        return act
+    def insertAction(self, before, action):
+        try:
+            idx = self._actions.index(before)
+            self._actions.insert(idx, action)
+        except ValueError:
+            self._actions.insert(0, action)
+        self._children.append(action)
+        return action
+    def insertSeparator(self, before):
+        return self.insertAction(before, self.addSeparator())
+    def insertMenu(self, before, menu):
+        m = menu if isinstance(menu, QMenu) else QMenu(str(menu), self)
+        act = QAction(m._props.get('text', ''))
+        act.setMenu(m)
+        self.insertAction(before, act)
+        return m
+    def removeAction(self, action):
+        try:
+            self._actions.remove(action)
+        except ValueError:
+            pass
+    def actions(self):
+        return list(self._actions)
+    def clear(self):
+        self._actions = []
     def exec(self, *a): return None
     def popup(self, *a): pass
 
@@ -2558,6 +2999,15 @@ class QListWidget(QWidget):
         self._set('items', [])
         self._model_signal('modelReset')
     def count(self): return len(self._items)
+
+    def sizeHintForRow(self, row):
+        return 24
+
+    def sizeHintForColumn(self, col):
+        return 120
+
+    def setUniformItemSizes(self, b):
+        self._uniform = bool(b)
 
     def item(self, i):
         if not (0 <= i < len(self._item_objs)):
@@ -2779,13 +3229,33 @@ class QColorDialog(metaclass=_CompatMeta):
 
 class QFont(metaclass=_CompatMeta):
     def __init__(self, family='', pointSize=10, *a):
-        self.family = family
-        self.pointSize = pointSize
-    def setFamily(self, f): self.family = f
-    def setPointSize(self, s): self.pointSize = s
-    def setBold(self, b): pass
-    def pointSize(self): return self.pointSize
-    def family(self): return self.family
+        self._family = family
+        self._point_size = pointSize
+        self._bold = False
+        self._italic = False
+        self._underline = False
+        self._strikeout = False
+        self._pixel_size = -1
+    def setFamily(self, f): self._family = f
+    def family(self): return self._family
+    def setPointSize(self, s): self._point_size = s
+    def pointSize(self): return self._point_size
+    def setPointSizeF(self, s): self._point_size = s
+    def pointSizeF(self): return float(self._point_size)
+    def setPixelSize(self, s): self._pixel_size = s
+    def pixelSize(self): return self._pixel_size
+    def setBold(self, b): self._bold = b
+    def bold(self): return self._bold
+    def setItalic(self, b): self._italic = b
+    def italic(self): return self._italic
+    def setUnderline(self, b): self._underline = b
+    def underline(self): return self._underline
+    def setStrikeOut(self, b): self._strikeout = b
+    def strikeOut(self): return self._strikeout
+    def setWeight(self, w): self._bold = bool(w)
+    def weight(self): return 75 if self._bold else 50
+    def setStyleName(self, s): pass
+    def setFamily(self, f): self._family = f
 
 
 class QIcon:

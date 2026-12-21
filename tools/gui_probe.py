@@ -16,7 +16,7 @@ Usage::
 Verdicts:
 
 ``PASS``    reached ``QApplication.exec()``, opened a dialog, or sent ``show``
-``DEPS``    asked for a package the runtime does not ship (astropy, cv2, ...)
+``DEPS``    asked for a package the runtime does not ship (cv2, matplotlib, ...)
 ``TK``      tkinter-based script; Tk does not exist on Android
 ``EXIT``    ran its own logic and stopped (no image/sequence/selection)
 ``HOSTPY``  uses syntax newer than the host interpreter (runs on device 3.14)
@@ -47,17 +47,25 @@ ASSETS_ROOT = os.path.abspath(os.path.join(
 
 # Packages the bundled runtime really provides; everything else the scripts
 # ask for is treated as absent, matching the device behaviour. This mirrors
-# deps/python/site-fixed (numpy, scipy, onnxruntime from Termux, requests and
-# its prerequisites, packaging, skywrapped) and deps/python-extra (the
-# pure-Python helpers built by tools/build_python_extra.py). Pillow, psutil,
-# cv2, astropy and friends are genuinely absent on Android/ARM64, so they must
-# stay out of this set.
+# deps/python/site-fixed (requests and its prerequisites, packaging,
+# skywrapped), the Termux site trees (numpy, scipy, onnxruntime, pillow,
+# psutil, matplotlib with contourpy/kiwisolver), the repacked manylinux
+# wheels (astropy, pyerfa/erfa, PyYAML, astropy-iers-data, astropy-healpix,
+# lz4, PyWavelets) and deps/python-extra (the pure-Python helpers built by
+# tools/build_python_extra.py, including astroquery and asdf). cv2, torch and
+# friends are genuinely absent on Android/ARM64, so they must stay out.
 BUNDLED = {
     "pyqt6", "numpy", "scipy", "onnxruntime", "skywrapped", "requests",
     "packaging", "tifffile", "tiffile", "imageio", "send2trash", "pytz",
     "platformdirs", "appdirs", "tzlocal", "exifread",
     "largestinteriorrectangle", "certifi", "idna", "urllib3",
-    "charset-normalizer", "charset_normalizer",
+    "charset-normalizer", "charset_normalizer", "pillow", "PIL", "psutil",
+    "astropy", "erfa", "pyerfa", "yaml", "pyyaml", "astropy_iers_data",
+    "astropy_healpix", "astropy-healpix", "lz4", "pywt", "pywavelets",
+    "matplotlib", "contourpy", "kiwisolver", "astroquery", "pyvo", "keyring",
+    "beautifulsoup4", "html5lib", "asdf", "asdf-astropy", "gwcs",
+    "fonttools", "cycler", "pyparsing", "python-dateutil", "six",
+    "watchdog", "qt_themes", "qtpy",
 }
 
 
@@ -89,6 +97,36 @@ def _install_sirilpy(tmpdir):
 
     missing_path = os.path.join(tmpdir, "probe_missing.txt")
     image_path = os.path.join(tmpdir, "test.fit")
+
+    # Scripts that inspect the currently loaded image (GPS_Measure and
+    # friends) open sirilpy.get_image_filename() directly. Give them a real
+    # tiny FITS file with a couple of bright stars instead of a dead path.
+    def _write_test_fits(path):
+        import struct
+        w = h = 64
+        yy, xx = np.mgrid[0:h, 0:w]
+        data = np.full((h, w), 0.05, dtype=np.float32)
+        for cx, cy, amp, sig in ((20, 20, 5.0, 1.8), (43, 38, 3.0, 1.5),
+                                 (30, 49, 2.0, 1.3)):
+            data += (amp * np.exp(-((xx - cx) ** 2 + (yy - cy) ** 2)
+                                  / (2.0 * sig ** 2))).astype(np.float32)
+        cards = [
+            "SIMPLE  =                    T",
+            "BITPIX  =                  -32",
+            "NAXIS   =                    2",
+            f"NAXIS1  = {w:20d}",
+            f"NAXIS2  = {h:20d}",
+            "BUNIT   = 'ADU     '",
+            "END",
+        ]
+        header = "".join(c.ljust(80) for c in cards).encode("ascii")
+        header += b" " * ((-len(header)) % 2880)
+        payload = np.ascontiguousarray(data, dtype=">f4").tobytes()
+        payload += b"\x00" * ((-len(payload)) % 2880)
+        with open(path, "wb") as fh:
+            fh.write(header + payload)
+
+    _write_test_fits(image_path)
 
     def _note_missing(name):
         with open(missing_path, "a", encoding="utf-8") as fh:
@@ -396,7 +434,6 @@ def _run_single(script_path, port, tmpdir, verbose):
         sys.stdout = io.StringIO()
 
     _install_sirilpy(tmpdir)
-    pathlib.Path(tmpdir, "test.fit").write_bytes(b"")
     sys.argv = [script_path]
     try:
         runpy.run_path(script_path, run_name="__main__")
@@ -504,11 +541,17 @@ def main():
 
     import importlib.util
 
-    # pyqt6 is the shim itself (added to sys.path in the child) and tiffile is
-    # a generated fallback from deps/python-extra, so neither is expected on
-    # the host interpreter.
-    host_checked = {n.replace("-", "_") for n in BUNDLED} - {"pyqt6",
-                                                              "tiffile"}
+    # pyqt6 is the shim itself (added to sys.path in the child), tiffile is
+    # a generated fallback from deps/python-extra, and several distributions
+    # use a different import name.
+    import_names = {
+        "pillow": "PIL", "pyerfa": "erfa", "pywavelets": "pywt",
+        "pyyaml": "yaml", "python-dateutil": "dateutil",
+        "beautifulsoup4": "bs4", "fonttools": "fontTools",
+    }
+    host_checked = {
+        import_names.get(n, n.replace("-", "_")) for n in BUNDLED
+    } - {"pyqt6", "tiffile"}
     absent = sorted(name for name in host_checked
                     if importlib.util.find_spec(name) is None)
     if absent:

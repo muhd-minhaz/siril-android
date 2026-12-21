@@ -12,11 +12,79 @@ from ._shim import (
     QColor, QImage, QPixmap, QIcon, QDialog, Qt, _Enum, _NoOp, pyqtSignal, _send,
     _ids, _widgets, _drain_events, _server_port, QListWidget, QGraphicsItem,
     QEvent, QCloseEvent, QTabWidget, QApplication, QMainWindow,
+    QMouseEvent, QWheelEvent,
 )
 
 PYQT_VERSION_STR = "6.7.0"
 QT_VERSION_STR = "6.7.0"
 PYQT_VERSION = 0x060700
+
+
+class _QVersionNumber:
+    def __init__(self, parts=(6, 7, 0)):
+        self._parts = tuple(parts)
+
+    def segments(self):
+        return self._parts
+
+    def majorVersion(self): return self._parts[0]
+    def minorVersion(self): return self._parts[1]
+    def microVersion(self): return self._parts[2]
+
+    def toString(self):
+        return ".".join(str(p) for p in self._parts)
+
+    def isNull(self):
+        return not any(self._parts)
+
+
+class QLibraryInfo:
+    """Qt build/paths probe used by matplotlib and a few scripts."""
+
+    class LibraryPath(_Enum):
+        PrefixPath = 0
+        DocumentationPath = 1
+        HeadersPath = 2
+        LibrariesPath = 3
+        LibraryExecutablesPath = 4
+        BinariesPath = 5
+        PluginsPath = 6
+        QmlImportsPath = 7
+        Qml2ImportsPath = 7
+        ArchDataPath = 8
+        DataPath = 9
+        TranslationsPath = 10
+        ExamplesPath = 11
+        TestsPath = 12
+        SettingsPath = 13
+
+    @staticmethod
+    def version():
+        return _QVersionNumber((6, 7, 0))
+
+    @staticmethod
+    def build():
+        return "Qt 6.7.0 (shim)"
+
+    @staticmethod
+    def location(path):
+        return ""
+
+    @staticmethod
+    def path(path):
+        return ""
+
+    @staticmethod
+    def isDebugBuild():
+        return False
+
+    @staticmethod
+    def libraryPaths():
+        return []
+
+    @staticmethod
+    def setLibraryPaths(paths):
+        return None
 
 
 def pyqtSlot(*args, **kwargs):
@@ -25,6 +93,15 @@ def pyqtSlot(*args, **kwargs):
 
     def wrap(fn):
         return fn
+    return wrap
+
+
+def pyqtProperty(*args, **kwargs):
+    if len(args) == 1 and callable(args[0]) and not kwargs:
+        return property(args[0])
+
+    def wrap(fn):
+        return property(fn)
     return wrap
 
 
@@ -95,6 +172,24 @@ class QRectF(QRect):
             self._x, self._y, self._w, self._h = [float(v) for v in a]
         else:
             super().__init__(*a)
+
+
+class QMargins:
+    def __init__(self, l=0, t=0, r=None, b=None):
+        self._l, self._t = int(l), int(t)
+        self._r = self._l if r is None else int(r)
+        self._b = self._t if b is None else int(b)
+    def left(self): return self._l
+    def top(self): return self._t
+    def right(self): return self._r
+    def bottom(self): return self._b
+    def setLeft(self, v): self._l = int(v)
+    def setTop(self, v): self._t = int(v)
+    def setRight(self, v): self._r = int(v)
+    def setBottom(self, v): self._b = int(v)
+    def isNull(self): return not (self._l or self._t or self._r or self._b)
+    def __iter__(self):
+        return iter((self._l, self._t, self._r, self._b))
 
 
 class QLineF:
@@ -269,20 +364,306 @@ class QCursor(_Enum):
     def pos(self): return QPoint()
 
 
-class QPalette(_Enum):
+class QPalette:
+    class ColorGroup(_Enum):
+        Active = 0
+        Disabled = 1
+        Inactive = 2
+        Normal = 0
+        All = 3
+
     class ColorRole(_Enum):
-        Window = 10
         WindowText = 0
-        Base = 9
-        Text = 6
         Button = 1
+        Light = 2
+        Midlight = 3
+        Dark = 4
+        Mid = 5
+        Text = 6
+        BrightText = 7
         ButtonText = 8
+        Base = 9
+        Window = 10
+        Shadow = 11
         Highlight = 12
         HighlightedText = 13
+        Link = 14
+        LinkVisited = 15
         AlternateBase = 16
+        NoRole = 17
+        ToolTipBase = 18
+        ToolTipText = 19
+        PlaceholderText = 20
+        Accent = 21
+
+    def __init__(self, *a):
+        self._colors = {}
+        if a and isinstance(a[0], QColor):
+            self._colors[(int(self.ColorGroup.Active), int(self.ColorRole.Window))] = a[0]
+
+    @staticmethod
+    def _role(r):
+        return int(r.value()) if hasattr(r, 'value') and callable(getattr(r, 'value')) else (
+            int(r) if isinstance(r, int) else 0)
+
+    def setColor(self, *a):
+        if len(a) >= 3:
+            group = self._role(a[0])
+            role = self._role(a[1])
+            color = a[2]
+        elif len(a) == 2:
+            group = int(self.ColorGroup.Active)
+            role = self._role(a[0])
+            color = a[1]
+        else:
+            return
+        if not isinstance(color, QColor):
+            try:
+                color = QColor(color)
+            except Exception:
+                pass
+        self._colors[(group, role)] = color
+
+    def color(self, *a):
+        if len(a) >= 2:
+            key = (self._role(a[0]), self._role(a[1]))
+        elif len(a) == 1:
+            key = (int(self.ColorGroup.Active), self._role(a[0]))
+        else:
+            key = (int(self.ColorGroup.Active), int(self.ColorRole.Window))
+        c = self._colors.get(key)
+        if c is not None:
+            return c
+        # Fall back to the active group for a missing group-specific entry.
+        if key[0] != int(self.ColorGroup.Active):
+            c = self._colors.get((int(self.ColorGroup.Active), key[1]))
+            if c is not None:
+                return c
+        return QColor(0, 0, 0, 0)
+
+    def setBrush(self, *a):
+        if len(a) >= 2:
+            color = a[-1].color() if hasattr(a[-1], 'color') else a[-1]
+            self.setColor(*a[:-1], color)
+
+    def resolve(self, *a):
+        return self
+
+    def isBrushSet(self, *a):
+        return False
+
+
+class QRawFont:
     def __init__(self, *a): pass
-    def setColor(self, *a): pass
-    def color(self, *a): return QColor(0, 0, 0)
+
+
+class QOpenGLWidget(QWidget):
+    def __init__(self, parent=None, *a, **k):
+        super().__init__(parent)
+
+
+class QActionGroup(QObject):
+    triggered = pyqtSignal(object)
+    hovered = pyqtSignal(object)
+    toggled = pyqtSignal(object, bool)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._actions = []
+        self._exclusive = True
+
+    def addAction(self, action):
+        if action not in self._actions:
+            self._actions.append(action)
+        return action
+
+    def removeAction(self, action):
+        try:
+            self._actions.remove(action)
+        except ValueError:
+            pass
+
+    def actions(self):
+        return list(self._actions)
+
+    def setExclusive(self, b):
+        self._exclusive = bool(b)
+
+    def isExclusive(self):
+        return self._exclusive
+
+    def setEnabled(self, b):
+        for a in self._actions:
+            try:
+                a.setEnabled(b)
+            except Exception:
+                pass
+
+    def checkedAction(self):
+        for a in self._actions:
+            try:
+                if a.isChecked():
+                    return a
+            except Exception:
+                pass
+        return None
+
+
+class QFileSystemModel(QObject):
+    directoryLoaded = pyqtSignal(str)
+    fileInfoChanged = pyqtSignal(object)
+    rootPathChanged = pyqtSignal(str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+
+    def setRootPath(self, path):
+        return QModelIndex()
+
+    def rootPath(self):
+        return ''
+
+    def index(self, *a):
+        return QModelIndex()
+
+    def filePath(self, *a):
+        return ''
+
+    def fileName(self, *a):
+        return ''
+
+    def isDir(self, *a):
+        return False
+
+    def setFilter(self, *a):
+        pass
+
+    def setNameFilters(self, *a):
+        pass
+
+    def setNameFilterDisables(self, *a):
+        pass
+
+    def setReadOnly(self, *a):
+        pass
+
+
+class QShortcut(QObject):
+    activated = pyqtSignal()
+    activatedAmbiguously = pyqtSignal()
+
+    def __init__(self, *a, **k):
+        super().__init__(a[-1] if a and isinstance(a[-1], QObject) else None)
+        self._key = a[0] if a else k.get('key')
+        self._context = None
+        self._enabled = True
+
+    def setKey(self, key):
+        self._key = key
+
+    def key(self):
+        return self._key
+
+    def setContext(self, ctx):
+        self._context = ctx
+
+    def context(self):
+        return self._context
+
+    def setEnabled(self, b):
+        self._enabled = bool(b)
+
+    def isEnabled(self):
+        return self._enabled
+
+    def setAutoRepeat(self, b):
+        pass
+
+    def setWhatsThis(self, s):
+        pass
+
+    def setShortcut(self, seq):
+        self._key = seq
+
+
+class QUndoCommand:
+    def __init__(self, text='', parent=None):
+        self._text = str(text)
+
+    def redo(self):
+        pass
+
+    def undo(self):
+        pass
+
+    def text(self):
+        return self._text
+
+    def id(self):
+        return -1
+
+    def mergeWith(self, other):
+        return False
+
+    def setObsolete(self, b):
+        pass
+
+
+class QUndoStack(QObject):
+    canUndoChanged = pyqtSignal(bool)
+    canRedoChanged = pyqtSignal(bool)
+    undoTextChanged = pyqtSignal(str)
+    redoTextChanged = pyqtSignal(str)
+    indexChanged = pyqtSignal(int)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._stack = []
+        self._index = 0
+
+    def push(self, cmd):
+        del self._stack[self._index:]
+        self._stack.append(cmd)
+        self._index += 1
+        try:
+            cmd.redo()
+        except Exception:
+            pass
+
+    def canUndo(self):
+        return self._index > 0
+
+    def canRedo(self):
+        return self._index < len(self._stack)
+
+    def undo(self):
+        if self._index > 0:
+            self._index -= 1
+            self._stack[self._index].undo()
+
+    def redo(self):
+        if self._index < len(self._stack):
+            self._stack[self._index].redo()
+            self._index += 1
+
+    def clear(self):
+        self._stack = []
+        self._index = 0
+
+    def count(self):
+        return len(self._stack)
+
+    def index(self):
+        return self._index
+
+    def setUndoLimit(self, n):
+        pass
+
+    def createUndoAction(self, parent=None, prefix=''):
+        return QAction(prefix or 'Undo')
+
+    def createRedoAction(self, parent=None, prefix=''):
+        return QAction(prefix or 'Redo')
 
 
 class QToolTip:
@@ -343,9 +724,9 @@ class QFontMetrics(QObject):
     def __init__(self, font=None):
         super().__init__()
         self._font = font or QFont()
-    def width(self, text): return int(len(str(text)) * 7 * max(1, self._font.pointSize) / 10)
+    def width(self, text): return int(len(str(text)) * 7 * max(1, self._font.pointSize()) / 10)
     def horizontalAdvance(self, text): return self.width(text)
-    def height(self): return int(self._font.pointSize * 1.4) + 4
+    def height(self): return int(self._font.pointSize() * 1.4) + 4
     def boundingRect(self, text): return QRect(0, 0, self.width(text), self.height())
     def elidedText(self, text, mode, width):
         text = str(text)
@@ -713,24 +1094,87 @@ class QTableWidgetItem:
     def __init__(self, *args):
         self._text = str(args[0]) if args else ""
         self._data = {}
+        self._tip = ""
     def setText(self, t): self._text = str(t)
     def text(self): return self._text
     def setData(self, role, v): self._data[role] = v
     def data(self, role): return self._data.get(role)
+    def setToolTip(self, t): self._tip = str(t)
+    def toolTip(self): return self._tip
+    def setStatusTip(self, t): self._tip = str(t)
+    def setWhatsThis(self, t): pass
+    def setSizeHint(self, s): pass
     def setFlags(self, f): pass
+    def flags(self): return 0
     def setBackground(self, b): pass
+    def background(self): return None
     def setForeground(self, b): pass
+    def foreground(self): return None
     def setIcon(self, i): pass
     def setCheckState(self, s): pass
+    def checkState(self): return 0
     def setTextAlignment(self, a): pass
+    def setFont(self, f): pass
+    def clone(self):
+        copy = QTableWidgetItem(self._text)
+        copy._data = dict(self._data)
+        return copy
+
+
+class _SelectionModel(QObject):
+    currentRowChanged = pyqtSignal(object, object)
+    currentColumnChanged = pyqtSignal(object, object)
+    currentChanged = pyqtSignal(object, object)
+    selectionChanged = pyqtSignal(object, object)
+
+    def __init__(self, parent=None):
+        super().__init__()
+        self._table = parent
+
+    def currentIndex(self):
+        return QModelIndex()
+
+    def selectedRows(self, *a):
+        return []
+
+    def selectedColumns(self, *a):
+        return []
+
+    def selectedIndexes(self):
+        return []
+
+    def selectedCells(self):
+        return []
+
+    def select(self, *a):
+        pass
+
+    def clear(self):
+        pass
+
+    def clearSelection(self):
+        pass
+
+    def clearCurrentIndex(self):
+        pass
+
+    def hasSelection(self):
+        return False
+
+    def setCurrentIndex(self, *a):
+        pass
 
 
 class QTableWidget(QWidget):
     _widget_type = "table"
     itemClicked = pyqtSignal(object)
+    itemDoubleClicked = pyqtSignal(object)
     itemSelectionChanged = pyqtSignal()
     cellClicked = pyqtSignal(int, int)
+    cellDoubleClicked = pyqtSignal(int, int)
     cellChanged = pyqtSignal(int, int)
+    cellActivated = pyqtSignal(int, int)
+    currentCellChanged = pyqtSignal(int, int, int, int)
 
     def __init__(self, rows=0, cols=0, parent=None, *a, **k):
         super().__init__(parent, *a, **k)
@@ -738,8 +1182,50 @@ class QTableWidget(QWidget):
         self._headers = []
         self._header = QHeaderView()
         self._vheader = QHeaderView()
+        self._selection_model = _SelectionModel(self)
+        self._current_row = 0
+        self._current_col = 0
         self.setRowCount(rows)
         self.setColumnCount(cols)
+
+    def selectionModel(self):
+        return self._selection_model
+
+    def setSelectionModel(self, model):
+        self._selection_model = model
+
+    def currentRow(self):
+        return self._current_row
+
+    def currentColumn(self):
+        return self._current_col
+
+    def currentItem(self):
+        return self.item(self._current_row, self._current_col)
+
+    def setCurrentCell(self, r, c, *a):
+        r, c = int(r), int(c)
+        old_r, old_c = self._current_row, self._current_col
+        self._current_row, self._current_col = r, c
+        try:
+            self.currentCellChanged.emit(r, c, old_r, old_c)
+            self._selection_model.currentRowChanged.emit(r, old_r)
+            self._selection_model.currentColumnChanged.emit(c, old_c)
+        except Exception:
+            pass
+
+    def setCurrentItem(self, item):
+        for r, row in enumerate(self._rows):
+            for c, it in enumerate(row):
+                if it is item:
+                    self.setCurrentCell(r, c)
+                    return
+
+    def selectedItems(self):
+        return []
+
+    def selectedRanges(self):
+        return []
 
     def setRowCount(self, n):
         while len(self._rows) < n:
@@ -798,16 +1284,65 @@ class QTableWidget(QWidget):
 
 class QTableView(QWidget):
     _widget_type = "table"
+    clicked = pyqtSignal(object)
+    doubleClicked = pyqtSignal(object)
+    customContextMenuRequested = pyqtSignal(object)
 
-    def setModel(self, m): pass
+    def __init__(self, parent=None, *a, **k):
+        super().__init__(parent, *a, **k)
+        self._model = None
+        self._selection_model = _SelectionModel(self)
+        self._header = QHeaderView()
+        self._vheader = QHeaderView()
+
+    def setModel(self, m):
+        self._model = m
+
+    def model(self):
+        return self._model
+
+    def selectionModel(self):
+        return self._selection_model
+
+    def setSelectionModel(self, model):
+        self._selection_model = model
+
     def setSortingEnabled(self, b): pass
-    def horizontalHeader(self): return QHeaderView()
-    def verticalHeader(self): return QHeaderView()
+    def horizontalHeader(self): return self._header
+    def verticalHeader(self): return self._vheader
     def setSelectionBehavior(self, b): pass
     def setSelectionMode(self, m): pass
     def setAlternatingRowColors(self, b): pass
     def resizeColumnsToContents(self): pass
+    def resizeRowsToContents(self): pass
     def setColumnWidth(self, *a): pass
+    def selectRow(self, r): pass
+    def scrollTo(self, *a): pass
+    def setContextMenuPolicy(self, p): pass
+
+
+class QRubberBand(QWidget):
+    class Shape(_Enum):
+        Rectangle = 0
+        VerticalLine = 1
+        HorizontalLine = 2
+
+    def __init__(self, shape=None, parent=None, *a, **k):
+        super().__init__(parent, *a, **k)
+        self._shape = shape
+
+    def setGeometry(self, *a):
+        if len(a) == 1 and hasattr(a[0], "x"):
+            r = a[0]
+            self._set("geometry", [int(getattr(r, "x", 0) or 0),
+                                   int(getattr(r, "y", 0) or 0),
+                                   int(getattr(r, "w", 0) or 0),
+                                   int(getattr(r, "h", 0) or 0)])
+        elif len(a) == 4:
+            self._set("geometry", [int(x) for x in a])
+
+    def shape(self):
+        return self._shape
 
 
 class QTreeView(QWidget):
@@ -952,6 +1487,11 @@ class QGraphicsLineItem(QGraphicsEllipseItem):
 
 class QGraphicsPathItem(QGraphicsEllipseItem):
     def setPath(self, *a): pass
+
+
+class QGraphicsPolygonItem(QGraphicsEllipseItem):
+    def setPolygon(self, p): self._polygon = p
+    def polygon(self): return getattr(self, "_polygon", None)
 
 
 class QGraphicsSimpleTextItem(QGraphicsEllipseItem):
@@ -1154,14 +1694,69 @@ class QDesktopServices:
     def setUrlHandler(*a): pass
 
 
+class QScreen(QObject):
+    def __init__(self, *a):
+        super().__init__()
+        self._w, self._h = 1080, 2400
+
+    def geometry(self):
+        return QRect(0, 0, self._w, self._h)
+
+    def availableGeometry(self):
+        return QRect(0, 0, self._w, self._h)
+
+    def size(self):
+        return QSize(self._w, self._h)
+
+    def availableSize(self):
+        return QSize(self._w, self._h)
+
+    def virtualGeometry(self):
+        return self.geometry()
+
+    def virtualSize(self):
+        return self.size()
+
+    def devicePixelRatio(self):
+        return 1.0
+
+    def logicalDotsPerInch(self):
+        return 96.0
+
+    def physicalDotsPerInch(self):
+        return 96.0
+
+    def refreshRate(self):
+        return 60.0
+
+    def name(self):
+        return "android"
+
+    def grabWindow(self, *a):
+        return QPixmap()
+
+
 class QGuiApplication(QApplication):
     @staticmethod
     def primaryScreen():
-        return _NoOp()
+        global _qscreen_singleton
+        try:
+            return _qscreen_singleton
+        except NameError:
+            _qscreen_singleton = QScreen()
+            return _qscreen_singleton
 
     @staticmethod
     def screens():
-        return []
+        return [QGuiApplication.primaryScreen()]
+
+    @staticmethod
+    def screenAt(point):
+        return QGuiApplication.primaryScreen()
+
+    @staticmethod
+    def desktopSettingsAware():
+        return False
 
 
 class QWebEngineView(QWidget):
@@ -1171,6 +1766,95 @@ class QWebEngineView(QWidget):
     def page(self): return _NoOp()
 
 
+class QSinglePointEvent(QMouseEvent):
+    def position(self):
+        return QPointF()
+
+
+class QPointerEvent(QSinglePointEvent):
+    pass
+
+
+class QNativeGestureEvent(QEvent):
+    def __init__(self, *a):
+        super().__init__(0)
+
+
+class QEnterEvent(QEvent):
+    def __init__(self, *a):
+        super().__init__(0)
+
+
+class QTabletEvent(QEvent):
+    def __init__(self, *a):
+        super().__init__(0)
+
+
+class QHoverEvent(QEvent):
+    def __init__(self, *a):
+        super().__init__(0)
+
+
+class QContextMenuEvent(QEvent):
+    def __init__(self, *a):
+        super().__init__(0)
+
+
+class QInputMethodEvent(QEvent):
+    def __init__(self, *a):
+        super().__init__(0)
+
+
+class QFocusEvent(QEvent):
+    def __init__(self, *a):
+        super().__init__(0)
+
+
+class QPaintEvent(QEvent):
+    def __init__(self, *a):
+        super().__init__(0)
+
+
+class QMoveEvent(QEvent):
+    def __init__(self, *a):
+        super().__init__(0)
+
+
+class QShowEvent(QEvent):
+    def __init__(self, *a):
+        super().__init__(0)
+
+
+class QHideEvent(QEvent):
+    def __init__(self, *a):
+        super().__init__(0)
+
+
+class QActionEvent(QEvent):
+    def __init__(self, *a):
+        super().__init__(0)
+
+
+class QDragMoveEvent(QEvent):
+    def __init__(self, *a):
+        super().__init__(0)
+
+
+class QScrollEvent(QEvent):
+    def __init__(self, *a):
+        super().__init__(0)
+
+
+class QTouchEvent(QEvent):
+    def __init__(self, *a):
+        super().__init__(0)
+
+
+class QGestureEvent(QEvent):
+    def __init__(self, *a):
+        super().__init__(0)
+
+
 class QSvgRenderer(QObject):
     def __init__(self, *a):
         super().__init__()
@@ -1178,6 +1862,21 @@ class QSvgRenderer(QObject):
     def load(self, *a): return False
     def render(self, *a): pass
     def defaultSize(self): return QSize()
+
+
+class QIconEngine(QObject):
+    def __init__(self, *a):
+        super().__init__()
+    def paint(self, *a): pass
+    def pixmap(self, *a): return QPixmap()
+    def clone(self): return None
+    def isNull(self): return True
+    def iconName(self): return ""
+    def write(self, *a): return False
+    def read(self, *a): return False
+    def addFile(self, *a): pass
+    def addPixmap(self, *a): pass
+    def actualSize(self, *a): return QSize(16, 16)
 
 
 class QDoubleValidator(QObject):
