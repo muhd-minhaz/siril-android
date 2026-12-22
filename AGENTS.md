@@ -52,7 +52,7 @@ python tools/fetch_deps.py --check      # verify a tree before blaming a build
 python tools/fetch_deps.py native --run # build glib/cairo/libs + libsiril.so
 python tools/fetch_deps.py assemble     # python-*.zip assets + jniLibs
 python collect_libs.py                  # copy required .so files into jniLibs
-python tools/patch_sonames.py           # unversioned DT_NEEDED in bundled libs
+python tools/patch_sonames.py           # unversioned DT_NEEDED/DT_SONAME in bundled libs
 cd android
 gradlew.bat assembleDebug               # or ./gradlew on Linux/macOS
 adb install -r app/build/outputs/apk/debug/app-debug.apk
