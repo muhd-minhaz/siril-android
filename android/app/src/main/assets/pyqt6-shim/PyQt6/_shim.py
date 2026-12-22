@@ -3310,6 +3310,7 @@ _install_flat_aliases(QPainter, ['RenderHint', 'CompositionMode'])
 # Extended API surface (value types, item views, extra dialogs). Imported last
 # because _compat builds on the classes defined above.
 from ._compat import *  # noqa: E402,F401
+from ._compat import _install_module_getattr  # noqa: E402,F401
 
 # Only export classes/functions defined here (or re-exported deliberately):
 # a plain dir() would also leak os/json/socket/... into scripts that do

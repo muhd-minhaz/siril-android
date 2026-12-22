@@ -5,14 +5,18 @@ public surface matches what scripts import at module level. Widgets that only
 need to exist are either lightweight value objects or no-op subclasses; the
 ones the renderer understands reuse the existing widget types.
 """
+import datetime as _datetime
+import os as _os
+import tempfile as _tempfile
+
 from ._shim import (
     QWidget, QLayout, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel,
     QPushButton, QCheckBox, QLineEdit, QTextEdit, QComboBox, QSpinBox,
     QDoubleSpinBox, QSlider, QProgressBar, QGroupBox, QObject, QFont,
-    QColor, QImage, QPixmap, QIcon, QDialog, Qt, _Enum, _NoOp, pyqtSignal, _send,
-    _ids, _widgets, _drain_events, _server_port, QListWidget, QGraphicsItem,
-    QEvent, QCloseEvent, QTabWidget, QApplication, QMainWindow,
-    QMouseEvent, QWheelEvent,
+    QColor, QImage, QPixmap, QIcon, QDialog, Qt, _Enum, _EnumVal, _NoOp,
+    pyqtSignal, _send, _ids, _widgets, _drain_events, _server_port,
+    QListWidget, QGraphicsItem, QEvent, QCloseEvent, QTabWidget, QApplication,
+    QMainWindow, QMouseEvent, QWheelEvent, Signal,
 )
 
 PYQT_VERSION_STR = "6.7.0"
@@ -88,7 +92,8 @@ class QLibraryInfo:
 
 
 def pyqtSlot(*args, **kwargs):
-    if len(args) == 1 and callable(args[0]) and not kwargs:
+    if (len(args) == 1 and callable(args[0]) and not kwargs
+            and not isinstance(args[0], type)):
         return args[0]
 
     def wrap(fn):
@@ -97,7 +102,8 @@ def pyqtSlot(*args, **kwargs):
 
 
 def pyqtProperty(*args, **kwargs):
-    if len(args) == 1 and callable(args[0]) and not kwargs:
+    if (len(args) == 1 and callable(args[0]) and not kwargs
+            and not isinstance(args[0], type)):
         return property(args[0])
 
     def wrap(fn):
@@ -1893,3 +1899,529 @@ class QIntValidator(QDoubleValidator):
 
 class QRegularExpressionValidator(QDoubleValidator):
     pass
+
+
+# ---------------------------------------------------------------------------
+# QtCore value types and application bases used by qtpy / matplotlib / scripts
+# ---------------------------------------------------------------------------
+# PyQt6 exposes the bound-signal wrapper type as ``pyqtBoundSignal`` and an
+# enum decorator as ``pyqtEnum``.  qtpy imports both from PyQt6.QtCore.
+pyqtBoundSignal = Signal
+pyqtBoundSignal.__name__ = "pyqtBoundSignal"
+
+
+def pyqtEnum(cls=None):
+    """PyQt6's enum-registering decorator; a no-op for the shim."""
+    if cls is None:
+        return lambda c: c
+    return cls
+
+
+# QCoreApplication sits between QObject and QApplication in Qt.  Qt scripts
+# and qtpy patch ``QCoreApplication.exec_`` / ``instance()``; sharing the
+# QApplication implementation keeps the two consistent.
+QCoreApplication = QApplication
+
+
+class QTime:
+    def __init__(self, *args):
+        if len(args) == 1 and isinstance(args[0], _datetime.time):
+            t = args[0]
+        elif len(args) >= 2:
+            h, m = int(args[0]), int(args[1])
+            s = int(args[2]) if len(args) > 2 else 0
+            ms = int(args[3]) if len(args) > 3 else 0
+            t = _datetime.time(h % 24, m % 60, s % 60, ms * 1000)
+        else:
+            t = _datetime.time(0, 0, 0)
+        self._t = t
+
+    @staticmethod
+    def currentTime():
+        return QTime(_datetime.datetime.now().time())
+
+    @staticmethod
+    def fromString(s, fmt=None):
+        s = str(s)
+        for cand in (s, s.split(".")[0]):
+            try:
+                return QTime(_datetime.time.fromisoformat(cand))
+            except Exception:
+                pass
+        for pat in ("%H:%M:%S", "%H:%M"):
+            try:
+                return QTime(_datetime.datetime.strptime(s, pat).time())
+            except Exception:
+                pass
+        return QTime()
+
+    def hour(self): return self._t.hour
+    def minute(self): return self._t.minute
+    def second(self): return self._t.second
+    def msec(self): return self._t.microsecond // 1000
+    def isValid(self): return True
+    def isNull(self): return False
+    def toPyTime(self): return self._t
+    def toPython(self): return self._t
+
+    def toString(self, fmt=None):
+        if isinstance(fmt, str) and fmt:
+            out = fmt
+            for tok, rep in (
+                ("HH", f"{self._t.hour:02d}"), ("hh", f"{self._t.hour:02d}"),
+                ("mm", f"{self._t.minute:02d}"),
+                ("ss", f"{self._t.second:02d}"),
+                ("zzz", f"{self._t.microsecond // 1000:03d}"),
+            ):
+                out = out.replace(tok, rep)
+            return out
+        base = f"{self._t.hour:02d}:{self._t.minute:02d}:{self._t.second:02d}"
+        if self._t.microsecond:
+            base += f".{self._t.microsecond // 1000:03d}"
+        return base
+
+    def addSecs(self, n):
+        t = (_datetime.datetime.combine(_datetime.date.today(), self._t)
+             + _datetime.timedelta(seconds=int(n))).time()
+        return QTime(t)
+
+    def addMSecs(self, n):
+        return self.addSecs(int(n) / 1000.0)
+
+    def secsTo(self, other):
+        return int((_datetime.datetime.combine(_datetime.date.today(), other._t) -
+                    _datetime.datetime.combine(_datetime.date.today(), self._t)).total_seconds())
+
+    def msecsTo(self, other):
+        return self.secsTo(other) * 1000
+
+    def __eq__(self, o):
+        return isinstance(o, QTime) and self._t == o._t
+    def __lt__(self, o):
+        return isinstance(o, QTime) and self._t < o._t
+    def __hash__(self):
+        return hash(self._t)
+    def __repr__(self):
+        return f"QTime({self.toString()})"
+
+
+class QDate:
+    def __init__(self, *args):
+        if len(args) == 1 and isinstance(args[0], _datetime.date):
+            d = args[0]
+        elif len(args) >= 3:
+            d = _datetime.date(int(args[0]), int(args[1]), int(args[2]))
+        else:
+            d = _datetime.date.today()
+        self._d = d
+
+    @staticmethod
+    def currentDate():
+        return QDate(_datetime.date.today())
+
+    @staticmethod
+    def fromString(s, fmt=None):
+        s = str(s)
+        if isinstance(fmt, str) and fmt:
+            pat = (fmt.replace("yyyy", "%Y").replace("MM", "%m")
+                      .replace("dd", "%d").replace("M", "%m").replace("d", "%d"))
+            try:
+                return QDate(_datetime.datetime.strptime(s, pat).date())
+            except Exception:
+                pass
+        try:
+            return QDate(_datetime.date.fromisoformat(s[:10]))
+        except Exception:
+            pass
+        for pat in ("%d.%m.%Y", "%m/%d/%Y", "%Y/%m/%d"):
+            try:
+                return QDate(_datetime.datetime.strptime(s, pat).date())
+            except Exception:
+                pass
+        return QDate()
+
+    def year(self): return self._d.year
+    def month(self): return self._d.month
+    def day(self): return self._d.day
+    def dayOfWeek(self): return self._d.isoweekday()
+    def dayOfYear(self): return self._d.timetuple().tm_yday
+    def daysInMonth(self):
+        import calendar
+        return calendar.monthrange(self._d.year, self._d.month)[1]
+    def isValid(self): return True
+    def isNull(self): return False
+    def toPyDate(self): return self._d
+    def toPython(self): return self._d
+
+    def toString(self, fmt=None):
+        if isinstance(fmt, str) and fmt:
+            out = fmt
+            for tok, rep in (
+                ("yyyy", f"{self._d.year:04d}"), ("yy", f"{self._d.year % 100:02d}"),
+                ("MMMM", self._d.strftime("%B")), ("MMM", self._d.strftime("%b")),
+                ("MM", f"{self._d.month:02d}"), ("M", str(self._d.month)),
+                ("dddd", self._d.strftime("%A")), ("ddd", self._d.strftime("%a")),
+                ("dd", f"{self._d.day:02d}"), ("d", str(self._d.day)),
+            ):
+                out = out.replace(tok, rep)
+            return out
+        return self._d.isoformat()
+
+    def addDays(self, n): return QDate(self._d + _datetime.timedelta(days=int(n)))
+    def addMonths(self, n):
+        y = self._d.year + (self._d.month - 1 + int(n)) // 12
+        m = (self._d.month - 1 + int(n)) % 12 + 1
+        import calendar
+        d = min(self._d.day, calendar.monthrange(y, m)[1])
+        return QDate(_datetime.date(y, m, d))
+    def addYears(self, n):
+        y = self._d.year + int(n)
+        import calendar
+        d = min(self._d.day, calendar.monthrange(y, self._d.month)[1])
+        return QDate(_datetime.date(y, self._d.month, d))
+    def daysTo(self, other): return (other._d - self._d).days
+    def __eq__(self, o):
+        return isinstance(o, QDate) and self._d == o._d
+    def __lt__(self, o):
+        return isinstance(o, QDate) and self._d < o._d
+    def __hash__(self):
+        return hash(self._d)
+    def __repr__(self):
+        return f"QDate({self.toString()})"
+
+
+class QDateTime:
+    def __init__(self, *args):
+        if len(args) == 1 and isinstance(args[0], _datetime.datetime):
+            dt = args[0]
+        elif len(args) == 2 and isinstance(args[0], QDate) and isinstance(args[1], QTime):
+            dt = _datetime.datetime.combine(args[0]._d, args[1]._t)
+        elif len(args) >= 3 and isinstance(args[0], QDate) and isinstance(args[1], QTime):
+            dt = _datetime.datetime.combine(args[0]._d, args[1]._t)
+        else:
+            dt = _datetime.datetime.now()
+        self._dt = dt
+
+    @staticmethod
+    def currentDateTime():
+        return QDateTime(_datetime.datetime.now())
+
+    @staticmethod
+    def currentDateTimeUtc():
+        return QDateTime(_datetime.datetime.utcnow())
+
+    @staticmethod
+    def fromString(s, fmt=None):
+        s = str(s)
+        try:
+            return QDateTime(_datetime.datetime.fromisoformat(s.replace("Z", "+00:00")))
+        except Exception:
+            pass
+        for pat in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%d.%m.%Y %H:%M:%S"):
+            try:
+                return QDateTime(_datetime.datetime.strptime(s, pat))
+            except Exception:
+                pass
+        return QDateTime()
+
+    @staticmethod
+    def fromMSecsSinceEpoch(ms):
+        return QDateTime(_datetime.datetime.fromtimestamp(int(ms) / 1000.0))
+
+    @staticmethod
+    def fromSecsSinceEpoch(s):
+        return QDateTime(_datetime.datetime.fromtimestamp(int(s)))
+
+    def date(self): return QDate(self._dt.date())
+    def time(self): return QTime(self._dt.time())
+    def toPyDateTime(self): return self._dt
+    def toPython(self): return self._dt
+    def toMSecsSinceEpoch(self): return int(self._dt.timestamp() * 1000)
+    def toSecsSinceEpoch(self): return int(self._dt.timestamp())
+    def isValid(self): return True
+    def isNull(self): return False
+    def addSecs(self, n): return QDateTime(self._dt + _datetime.timedelta(seconds=int(n)))
+    def addDays(self, n): return QDateTime(self._dt + _datetime.timedelta(days=int(n)))
+    def secsTo(self, other): return int((other._dt - self._dt).total_seconds())
+    def msecsTo(self, other): return self.secsTo(other) * 1000
+    def toString(self, fmt=None):
+        if isinstance(fmt, str) and fmt:
+            out = fmt
+            reps = (
+                ("yyyy", f"{self._dt.year:04d}"), ("MM", f"{self._dt.month:02d}"),
+                ("dd", f"{self._dt.day:02d}"), ("HH", f"{self._dt.hour:02d}"),
+                ("mm", f"{self._dt.minute:02d}"), ("ss", f"{self._dt.second:02d}"),
+                ("zzz", f"{self._dt.microsecond // 1000:03d}"),
+            )
+            for tok, rep in reps:
+                out = out.replace(tok, rep)
+            return out
+        return self._dt.isoformat(sep="T")
+    def __eq__(self, o):
+        return isinstance(o, QDateTime) and self._dt == o._dt
+    def __lt__(self, o):
+        return isinstance(o, QDateTime) and self._dt < o._dt
+    def __hash__(self):
+        return hash(self._dt)
+    def __repr__(self):
+        return f"QDateTime({self.toString()})"
+
+
+class QTextStreamManipulator:
+    def __init__(self, *args, **kwargs):
+        pass
+    def exec_(self, *args, **kwargs): return None
+    def exec(self, *args, **kwargs): return None
+
+
+class QStandardPaths:
+    class StandardLocation(_Enum):
+        DesktopLocation = 0
+        DocumentsLocation = 1
+        FontsLocation = 2
+        ApplicationsLocation = 3
+        MusicLocation = 4
+        MoviesLocation = 5
+        PicturesLocation = 6
+        TempLocation = 7
+        HomeLocation = 8
+        DataLocation = 9
+        CacheLocation = 10
+        GenericDataLocation = 11
+        RuntimeLocation = 12
+        ConfigLocation = 13
+        DownloadLocation = 14
+        GenericCacheLocation = 15
+        GenericConfigLocation = 16
+        AppDataLocation = 17
+        AppLocalDataLocation = 18
+
+    @staticmethod
+    def writableLocation(loc):
+        if int(loc) in (QStandardPaths.StandardLocation.TempLocation,
+                        QStandardPaths.StandardLocation.CacheLocation,
+                        QStandardPaths.StandardLocation.GenericCacheLocation):
+            return _tempfile.gettempdir()
+        return _os.path.expanduser("~")
+
+    @staticmethod
+    def standardLocations(loc):
+        return [QStandardPaths.writableLocation(loc)]
+
+    @staticmethod
+    def locate(loc, name):
+        cand = _os.path.join(QStandardPaths.writableLocation(loc), str(name))
+        return cand if _os.path.exists(cand) else ""
+
+    @staticmethod
+    def findExecutable(name, paths=None):
+        return ""
+
+    @staticmethod
+    def displayName(loc):
+        return str(loc)
+
+    @staticmethod
+    def setTestModeEnabled(enabled):
+        pass
+
+    @staticmethod
+    def isTestModeEnabled():
+        return False
+
+
+class QSizeF:
+    def __init__(self, w=0.0, h=0.0):
+        if isinstance(w, QSize):
+            self._w, self._h = float(w.width()), float(w.height())
+        else:
+            self._w, self._h = float(w), float(h)
+    def width(self): return self._w
+    def height(self): return self._h
+    def setWidth(self, w): self._w = float(w)
+    def setHeight(self, h): self._h = float(h)
+    def isEmpty(self): return self._w <= 0 or self._h <= 0
+    def isNull(self): return self._w == 0 and self._h == 0
+    def isValid(self): return self._w >= 0 and self._h >= 0
+    def toSize(self): return QSize(int(self._w), int(self._h))
+    def expandedTo(self, other):
+        return QSizeF(max(self._w, other._w), max(self._h, other._h))
+    def boundedTo(self, other):
+        return QSizeF(min(self._w, other._w), min(self._h, other._h))
+    def scale(self, *a):
+        if len(a) == 2 and isinstance(a[1], int) and not hasattr(a[0], 'width'):
+            return None
+        return None
+    def __eq__(self, o):
+        return isinstance(o, QSizeF) and (self._w, self._h) == (o._w, o._h)
+    def __repr__(self):
+        return f"QSizeF({self._w},{self._h})"
+
+
+class QPersistentModelIndex:
+    def __init__(self, *args):
+        self._index = args[0] if args else None
+    def isValid(self): return self._index is not None
+    def row(self): return getattr(self._index, 'row', lambda: 0)()
+    def column(self): return getattr(self._index, 'column', lambda: 0)()
+    def data(self, *a): return None
+
+
+class QVariant:
+    def __init__(self, value=None):
+        self._value = value
+    def value(self): return self._value
+    def toString(self): return str(self._value) if self._value is not None else ""
+    def toInt(self):
+        try:
+            return int(self._value)
+        except Exception:
+            return 0
+    def toFloat(self):
+        try:
+            return float(self._value)
+        except Exception:
+            return 0.0
+    def toBool(self): return bool(self._value)
+    def isNull(self): return self._value is None
+    def isValid(self): return self._value is not None
+
+
+class QTextOption:
+    class WrapMode(_Enum):
+        NoWrap = 0
+        WordWrap = 1
+        ManualWrap = 2
+        WrapAnywhere = 3
+        WrapAtWordBoundaryOrAnywhere = 4
+
+    def __init__(self, *args):
+        self._wrap = 0
+        self._align = 0
+        self._tab = 80.0
+    def setWrapMode(self, m): self._wrap = m
+    def wrapMode(self): return self._wrap
+    def setAlignment(self, a): self._align = a
+    def alignment(self): return self._align
+    def setTabStopDistance(self, d): self._tab = float(d)
+    def tabStopDistance(self): return self._tab
+    def setUseDesignMetrics(self, b): pass
+    def useDesignMetrics(self): return False
+    def setTextDirection(self, d): pass
+
+
+class QPrintPreviewWidget(QWidget):
+    def __init__(self, *a, **k):
+        super().__init__()
+    def print_(self, *a, **k): return None
+    def print(self, *a, **k): return None
+
+
+class QPrintDialog(QDialog):
+    def exec(self, *a, **k): return 0
+    def exec_(self, *a, **k): return 0
+
+
+class QPageSetupDialog(QDialog):
+    def exec(self, *a, **k): return 0
+    def exec_(self, *a, **k): return 0
+
+
+class QPrintPreviewDialog(QDialog):
+    def exec(self, *a, **k): return 0
+    def exec_(self, *a, **k): return 0
+
+
+class QPrinter(QObject):
+    class OutputFormat(_Enum):
+        NativeFormat = 0
+        PdfFormat = 1
+        PostScriptFormat = 2
+
+    class PrinterMode(_Enum):
+        ScreenResolution = 0
+        HighResolution = 1
+
+    def __init__(self, *a, **k):
+        super().__init__()
+
+    def __getattr__(self, name):
+        if name.startswith('_'):
+            raise AttributeError(name)
+        return _NoOp()
+
+
+class QAbstractPrintDialog(QDialog):
+    class PrintDialogOption(_Enum):
+        None_ = 0
+
+
+class QPrinterInfo:
+    def __init__(self, *a, **k):
+        pass
+    def __getattr__(self, name):
+        if name.startswith('_'):
+            raise AttributeError(name)
+        return _NoOp()
+    @staticmethod
+    def availablePrinters():
+        return []
+    @staticmethod
+    def defaultPrinter():
+        return QPrinterInfo()
+
+
+# ---------------------------------------------------------------------------
+# Tolerant stub classes for names the shim does not model yet.  The Qt
+# submodules install a module-level __getattr__ so ``from PyQt6.QtX import
+# QSomething`` keeps working instead of raising ImportError during qtpy /
+# library probing.
+# ---------------------------------------------------------------------------
+class _StubMeta(type):
+    def __getattr__(cls, name):
+        if name.startswith('_'):
+            raise AttributeError(name)
+        return _EnumVal(0)
+
+
+class _QtStub(metaclass=_StubMeta):
+    def __init__(self, *args, **kwargs):
+        pass
+    def __getattr__(self, name):
+        if name.startswith('_'):
+            raise AttributeError(name)
+        return _NoOp()
+    def __call__(self, *args, **kwargs):
+        return None
+    def __bool__(self):
+        return False
+    def __iter__(self):
+        return iter(())
+
+
+_stub_classes = {}
+
+
+def _install_module_getattr(mod_globals):
+    def __getattr__(name):
+        if name.startswith('_'):
+            raise AttributeError(name)
+        cls = _stub_classes.get(name)
+        if cls is None:
+            cls = _StubMeta(name, (_QtStub,), {})
+            _stub_classes[name] = cls
+        mod_globals[name] = cls
+        return cls
+    return __getattr__
+
+
+for _opengl_name in (
+    "QOpenGLBuffer", "QOpenGLContext", "QOpenGLContextGroup",
+    "QOpenGLDebugLogger", "QOpenGLDebugMessage", "QOpenGLFramebufferObject",
+    "QOpenGLFramebufferObjectFormat", "QOpenGLPixelTransferOptions",
+    "QOpenGLShader", "QOpenGLShaderProgram", "QOpenGLTexture",
+    "QOpenGLTextureBlitter", "QOpenGLVersionProfile",
+    "QOpenGLVertexArrayObject", "QOpenGLWindow",
+):
+    globals()[_opengl_name] = _StubMeta(_opengl_name, (_QtStub,), {})
+del _opengl_name
