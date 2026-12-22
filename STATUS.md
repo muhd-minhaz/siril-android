@@ -1755,25 +1755,31 @@ Verification (2026-12-21): `tools/test_shim.py` passes; `fetch_deps.py
 manylinux/assemble` and `patch_sonames.py` succeed; host `gui_probe.py` on
 95 scripts reports **0 FAIL** (PASS 45, DEPS 34, EXIT 13, TK 3; the final
 run used `--timeout 40` and had no timeouts). The APK rebuilt cleanly at
-225 MB with extraction marker `.python_v40`.
+225 MB with extraction marker `.python_v41`. Fixed the shim's
+`PyQt6-*.dist-info` metadata to report 6.7.0 (matching
+`PYQT_VERSION_STR`), so `ensure_installed("PyQt6", ">=6.4")` in
+`DG_Modern_Annotator.py` accepts the shim instead of trying to pip-install
+PyQt6; `tools/test_shim.py` now checks this version.
 
-On-device (POCO X5 Pro, Android 14, arm64-v8a), final `.python_v40` APK
+On-device (POCO X5 Pro, Android 14, arm64-v8a), final `.python_v41` APK
 after a clean install: `numpy 2.5.5`, `scipy 1.18.1`, `onnxruntime 1.32.0`,
 `PIL 13.0.0`, `psutil 7.2.2`, `astropy 8.0.3`, `pyerfa 2.0.1.5`,
 `PyYAML 6.0.5`, `astropy-healpix`, `lz4` and `pywt` import cleanly;
 `matplotlib 3.11.2` (contourpy 1.4.0, kiwisolver 1.5.1) saves a 11292-byte
 Agg PNG; `FigureCanvasQTAgg.draw()` and `NavigationToolbar2QT` (11 actions)
 work; `qtpy` selects PyQt6 6.7.0, `qt_themes` applies the nord theme, and
-`QApplication.style()` returns non-None; `astroquery` (including
-`Simbad`/`Vizier`/`Mast`/`Gaia`), `pyvo`, `asdf`/`asdf-astropy`/`gwcs`,
-`keyring`, `bs4` and `html5lib` import. Earlier `.python_v39` device runs
-passed script import checks for `DBXtract`, `AMSP`,
-`VeraLux_Alchemy`/`Silentium`/`Vectra`, `Rolandet`, `Aster`,
-`HDR_multiscale`, `GaiaGlowSubtraction` and `Roman_ASDF_Importer`;
-`Siril_Catalog_Installer` (vispy) and `Naztronomy-OSC_PP` (pyside6) stop with
-the expected fail-fast message.
+`QApplication.style()` returns non-None; `astroquery 0.4.12` (including
+`Simbad`/`Vizier`/`Mast`/`Gaia`), `pyvo 1.10.0`, `asdf 6.0.0`/
+`asdf-astropy`/`gwcs 1.0.4`, `keyring`, `bs4` and `html5lib` import;
+`ensure_installed("PyQt6", ">=6.4")` accepts the shim. A 27-script device
+import sweep gave 22 `PASS` (including `DG_Modern_Annotator`,
+`SpaceTelescope_Browser`, `StorageFriendlyStacking`,
+`Asteroid_Comet_Finder`, `HertzsprungRussell`, `HaloSwatter` and the GPS
+scripts), 2 scripts that stop because the standalone test runner lacks
+`MY_SOCKET` (`RegistrationInspector`, `plot3D`), and the 2 expected
+fail-fast blocks (`Galaxy_Annotations` -> pandas, `AstroT3kAnnotate` ->
+PySide6).
 
-Pending on device: running the full 27-script import sweep
-(`device_full_test.py`) and removing all temporary test artifacts from
-`/data/local/tmp` and app-private storage, followed by `pm clear` and a clean
-relaunch. Wireless ADB dropped before that final cleanup could run.
+All temporary device test artifacts were removed from `/data/local/tmp`,
+followed by `pm clear` and a clean relaunch; the app was left installed
+with `.python_v41` extracted.

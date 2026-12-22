@@ -40,6 +40,17 @@ def main():
     from PyQt6 import QtCore, QtGui, QtWidgets
 
     failures = []
+
+    # Scripts call ensure_installed("PyQt6", ">=6.4"); the dist-info version
+    # must match the shim's reported Qt/PyQt version.
+    try:
+        from importlib import metadata as _metadata
+        shim_version = tuple(int(p) for p in
+                             _metadata.version("PyQt6").split(".")[:2])
+        if shim_version < (6, 4):
+            failures.append(f"PyQt6 metadata version too old: {shim_version}")
+    except Exception as e:
+        failures.append(f"PyQt6 metadata check: {type(e).__name__}: {e}")
     ns = {}
     for mod in SUBMODULES:
         try:

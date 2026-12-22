@@ -42,23 +42,27 @@ The 2026-12-21 run reports **0 FAIL**. `astropy` is no longer a blocker
 `asdf`/`gwcs`, `Pillow`, `psutil`, `lz4`, `PyWavelets`, `watchdog` and
 `qt-themes`/`qtpy` all import from the bundled runtime.
 
-On-device (POCO X5 Pro, Android 14, arm64-v8a, `.python_v40` APK built
-2026-12-21): `numpy 2.5.5`, `scipy 1.18.1`, `onnxruntime 1.32.0`,
+On-device (POCO X5 Pro, Android 14, arm64-v8a, `.python_v41` APK built
+2026-12-22): `numpy 2.5.5`, `scipy 1.18.1`, `onnxruntime 1.32.0`,
 `PIL 13.0.0`, `psutil 7.2.2`, `astropy 8.0.3`, `pyerfa 2.0.1.5`,
 `PyYAML 6.0.5`, `astropy-healpix`, `lz4` and `pywt` import cleanly;
 `matplotlib 3.11.2` (contourpy 1.4.0, kiwisolver 1.5.1) saves a
 11292-byte Agg PNG, and `FigureCanvasQTAgg.draw()` plus
 `NavigationToolbar2QT` (11 actions) work; `qtpy` selects PyQt6 6.7.0,
 `qt_themes` applies the nord theme, and `QApplication.style()` returns
-non-None. `astroquery` (with `Simbad`/`Vizier`/`Mast`/`Gaia`), `pyvo`,
-`asdf`/`asdf-astropy`/`gwcs`, `keyring`, `bs4` and `html5lib` import on
-device. Earlier `.python_v39` device runs passed the import checks for
-`DBXtract`, `AMSP`, `VeraLux_Alchemy`/`Silentium`/`Vectra`, `Rolandet`,
-`Aster`, `HDR_multiscale`, `GaiaGlowSubtraction` and
-`Roman_ASDF_Importer`; `Siril_Catalog_Installer` (vispy) and
-`Naztronomy-OSC_PP` (pyside6) stop with the expected fail-fast messages.
-The final script-import sweep and device test-artifact cleanup were left
-pending when wireless ADB dropped.
+non-None. `astroquery 0.4.12` (with `Simbad`/`Vizier`/`Mast`/`Gaia`),
+`pyvo 1.10.0`, `asdf 6.0.0`/`asdf-astropy`/`gwcs 1.0.4`, `keyring`,
+`bs4` and `html5lib` import on device. The PyQt6 shim's dist-info now
+reports `6.7.0`, so scripts calling `ensure_installed("PyQt6", ">=6.4")`
+pass instead of trying to pip-install PyQt6. A 27-script device import
+sweep gave 22 `PASS` (including `DG_Modern_Annotator`,
+`SpaceTelescope_Browser`, `StorageFriendlyStacking`,
+`Asteroid_Comet_Finder`, `HertzsprungRussell`, `HaloSwatter` and the GPS
+scripts), 2 scripts that stop because the standalone test runner lacks
+`MY_SOCKET` (`RegistrationInspector`, `plot3D`), and the 2 expected
+fail-fast blocks (`Galaxy_Annotations` -> pandas, `AstroT3kAnnotate` ->
+PySide6). Device test artifacts were removed and the app was left on a
+clean `pm clear` install.
 
 ## What blocks the rest
 
