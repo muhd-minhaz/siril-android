@@ -374,6 +374,12 @@ class QObject(metaclass=_CompatMeta):
     def setParent(self, parent):
         self._parent = parent
 
+    def moveToThread(self, thread):
+        self.__dict__['_thread'] = thread
+
+    def thread(self):
+        return self.__dict__.get('_thread')
+
     def deleteLater(self):
         pass
 
@@ -420,6 +426,9 @@ class QThread(QObject):
 
     def _run(self):
         try:
+            # Qt emits started() from the new thread before run(); worker
+            # objects moved onto the thread run from this signal.
+            self.started.emit()
             self.run()
         finally:
             self._running = False
@@ -431,6 +440,9 @@ class QThread(QObject):
     def quit(self):
         self._running = False
 
+    def exit(self, returnCode=0):
+        self._running = False
+
     def wait(self, ms=None):
         if self._thread and self._thread.is_alive():
             self._thread.join(timeout=(ms / 1000.0) if ms else None)
@@ -438,8 +450,24 @@ class QThread(QObject):
     def isRunning(self):
         return self._running
 
-    def msleep(self, ms):
+    def isFinished(self):
+        return not self._running
+
+    @staticmethod
+    def msleep(ms):
         time.sleep(ms / 1000.0)
+
+    @staticmethod
+    def usleep(us):
+        time.sleep(us / 1000000.0)
+
+    @staticmethod
+    def sleep(sec):
+        time.sleep(sec)
+
+    @staticmethod
+    def currentThread():
+        return threading.current_thread()
 
     finished = pyqtSignal()
     started = pyqtSignal()
@@ -450,19 +478,33 @@ class QTimer(QObject):
         super().__init__(parent)
         self._t = None
         self.interval = 0
+        self._single = False
 
     def setInterval(self, ms):
         self.interval = ms
+
+    def interval(self):
+        return self.interval
+
+    def setSingleShot(self, b):
+        self._single = bool(b)
+
+    def isSingleShot(self):
+        return self._single
 
     def start(self, ms=None):
         if ms is not None:
             self.interval = ms
         self.stop()
-        self._t = threading.Timer(max(0.01, self.interval / 1000.0), self._fire)
+        self._t = threading.Timer(max(0.001, self.interval / 1000.0), self._fire)
         self._t.daemon = True
         self._t.start()
 
     def _fire(self):
+        if self._t is None:
+            return
+        if self._single:
+            self._t = None
         self.timeout.emit()
         if self._t is not None:
             self.start()
@@ -1024,6 +1066,8 @@ class QImage:
         self.bpl = 0
         self.fmt = 13
         self.ops = []
+        self._flipH = False
+        self._flipV = False
         if not args:
             return
         first = args[0]
@@ -1059,7 +1103,25 @@ class QImage:
     def size(self): return QSize(self.w, self.h)
     def rect(self): return QRect(0, 0, self.w, self.h)
     def isNull(self): return False
-    def copy(self, *a): return self
+    def copy(self, *a):
+        n = QImage()
+        n.data = self.data
+        n.w, n.h, n.bpl, n.fmt = self.w, self.h, self.bpl, self.fmt
+        n.ops = list(self.ops)
+        n._flipH, n._flipV = self._flipH, self._flipV
+        return n
+    def flipped(self, orientation):
+        # Qt::Orientation bitmask: Horizontal=1 mirrors X, Vertical=2 Y.
+        n = self.copy()
+        try:
+            o = int(orientation)
+        except Exception:
+            o = 0
+        if o & 1:
+            n._flipH = not n._flipH
+        if o & 2:
+            n._flipV = not n._flipV
+        return n
     def scaled(self, w, h, *a):
         if isinstance(w, QSize):
             w, h = w.width(), w.height()
@@ -1077,8 +1139,13 @@ class QImage:
         n = QImage(w if s is None else max(1, int(aw * s)),
                    h if s is None else max(1, int(ah * s)))
         n.data = self.data
+        n.bpl = self.bpl
+        n.fmt = self.fmt
+        n._flipH, n._flipV = self._flipH, self._flipV
         return n
-    def mirrored(self, *a): return self
+    def mirrored(self, horizontal=False, vertical=False):
+        flags = (1 if horizontal else 0) | (2 if vertical else 0)
+        return self.flipped(flags)
     def convertToFormat(self, *a): return self
     def bytesPerLine(self):
         if isinstance(self.data, (bytes, bytearray, memoryview)) and self.h:
@@ -1190,6 +1257,10 @@ def _qimage_to_png(img, uid=0, max_side=1100):
             arr = np.repeat(((a >> 8) & 0xFF).astype(np.uint8)[:, :, None], 3, axis=2)
         else:
             return None
+        if getattr(img, '_flipH', False):
+            arr = arr[:, ::-1]
+        if getattr(img, '_flipV', False):
+            arr = arr[::-1, :]
         step = max(1, -(-max(w, h) // max_side))
         if step > 1:
             arr = arr[::step, ::step]
@@ -1213,6 +1284,16 @@ def _qimage_to_png(img, uid=0, max_side=1100):
         return path
     except Exception:
         return None
+
+
+def _painter_color_name(obj):
+    try:
+        c = obj.color() if hasattr(obj, 'color') else obj
+        if hasattr(c, 'name'):
+            return c.name()
+    except Exception:
+        pass
+    return '#000000'
 
 
 class QPainter:
@@ -1240,18 +1321,89 @@ class QPainter:
             self.pen = QPen(pen)
         else:
             self.pen = pen
-    def setBrush(self, brush): self.brush = brush
+    def setBrush(self, brush):
+        if isinstance(brush, QColor):
+            try:
+                self.brush = QBrush(brush)
+            except Exception:
+                self.brush = brush
+        else:
+            self.brush = brush
     def pen(self): return self.pen
     def brush(self): return self.brush
-    def drawRect(self, x, y, w, h):
-        self.ops.append(['rect', x, y, w, h, self.pen.color.name(), self.brush.color.name()])
-    def drawLine(self, x1, y1, x2, y2):
-        self.ops.append(['line', x1, y1, x2, y2, self.pen.color.name(), self.pen.width])
-    def drawText(self, x, y, text):
-        self.ops.append(['text', x, y, str(text), self.pen.color.name()])
+
+    @staticmethod
+    def _rect_args(a):
+        if len(a) == 1:
+            r = a[0]
+            if hasattr(r, 'x') and callable(r.x):
+                return (r.x(), r.y(), r.width(), r.height())
+            if all(hasattr(r, n) for n in ('x', 'y', 'w', 'h')):
+                return (r.x, r.y, r.w, r.h)
+        if len(a) == 2:
+            r = a[0]
+            if hasattr(r, 'x') and callable(r.x):
+                return (r.x(), r.y(), a[1].x() - r.x(), a[1].y() - r.y())
+        if len(a) >= 4:
+            return (a[0], a[1], a[2], a[3])
+        return None
+
+    def drawRect(self, *a):
+        rc = self._rect_args(a)
+        if rc is None:
+            return
+        x, y, w, h = rc
+        self.ops.append(['rect', x, y, w, h,
+                         _painter_color_name(self.pen),
+                         _painter_color_name(self.brush)])
+    def drawLine(self, *a):
+        if len(a) == 2:
+            try:
+                x1, y1 = a[0].x(), a[0].y()
+                x2, y2 = a[1].x(), a[1].y()
+            except Exception:
+                return
+        elif len(a) >= 4:
+            x1, y1, x2, y2 = a[0], a[1], a[2], a[3]
+        else:
+            return
+        width = getattr(self.pen, 'width', lambda: 1)()
+        self.ops.append(['line', x1, y1, x2, y2,
+                         _painter_color_name(self.pen), width])
+    def drawText(self, *a):
+        text = ''
+        x = y = 0
+        color = _painter_color_name(self.pen)
+        if len(a) >= 3 and isinstance(a[-1], str):
+            text = a[-1]
+            if hasattr(a[0], 'x') and callable(a[0].x):
+                try:
+                    x, y = a[0].x(), a[0].y()
+                except Exception:
+                    x = y = 0
+            elif len(a) >= 3:
+                x, y = a[0], a[1]
+            if len(a) >= 4 and hasattr(a[2], 'name'):
+                color = a[2].name()
+        elif len(a) >= 3:
+            # (x, y, text) where text is not str (rare)
+            x, y, text = a[0], a[1], str(a[2])
+        elif len(a) == 2:
+            text = str(a[1])
+            try:
+                x, y = a[0].x(), a[0].y()
+            except Exception:
+                pass
+        self.ops.append(['text', x, y, str(text), color])
     def drawPath(self, path):
-        self.ops.append(['path', path.to_json(), self.pen.color.name(), self.brush.color.name(),
-                         self.pen.style, self.pen.width])
+        try:
+            ops = path.to_json()
+        except Exception:
+            return
+        self.ops.append(['path', ops, _painter_color_name(self.pen),
+                         _painter_color_name(self.brush),
+                         getattr(self.pen, 'style', 1),
+                         getattr(self.pen, 'width', 1)])
     def drawPixmap(self, *a): pass
     def drawImage(self, *a): pass
     def drawEllipse(self, *a): pass
@@ -1292,7 +1444,55 @@ class QPainter:
 
 
 class QEvent:
-    def __init__(self, typ):
+    class Type(_Enum):
+        None_ = 0
+        Timer = 1
+        MouseButtonPress = 2
+        MouseButtonRelease = 3
+        MouseButtonDblClick = 4
+        MouseMove = 5
+        KeyPress = 6
+        KeyRelease = 7
+        FocusIn = 8
+        FocusOut = 9
+        Enter = 10
+        Leave = 11
+        Paint = 12
+        Move = 13
+        Resize = 14
+        Create = 15
+        Destroy = 16
+        Show = 17
+        Hide = 18
+        Close = 19
+        Quit = 20
+        ParentChange = 21
+        WindowActivate = 24
+        WindowDeactivate = 25
+        ShowToParent = 26
+        HideToParent = 27
+        Wheel = 31
+        WindowTitleChange = 33
+        ToolTip = 110
+        StatusTip = 111
+        WhatsThis = 112
+        ShortcutOverride = 51
+        DragEnter = 60
+        DragMove = 61
+        DragLeave = 62
+        Drop = 63
+        ContextMenu = 82
+        HoverEnter = 127
+        HoverMove = 129
+        HoverLeave = 128
+        Polish = 75
+        PolishRequest = 74
+        UpdateRequest = 77
+        ApplicationActivate = 121
+        ApplicationDeactivate = 122
+        User = 1000
+
+    def __init__(self, typ=0):
         self._type = typ
 
     def type(self): return self._type
@@ -1332,6 +1532,40 @@ class QTextDocument:
     def setHtml(self, h): self._html = h
     def toHtml(self): return self._html
     def setDefaultFont(self, f): pass
+
+
+class QClipboard:
+    def __init__(self):
+        self._text = ''
+        self._image = None
+
+    def setText(self, t, mode=None):
+        self._text = str(t)
+
+    def text(self, mode=None):
+        return self._text
+
+    def setImage(self, img, mode=None):
+        self._image = img
+
+    def image(self, mode=None):
+        return self._image
+
+    def setPixmap(self, pm, mode=None):
+        self._image = getattr(pm, 'image', pm)
+
+    def pixmap(self, mode=None):
+        try:
+            return QPixmap.fromImage(self._image)
+        except Exception:
+            return QPixmap()
+
+    def clear(self, mode=None):
+        self._text = ''
+        self._image = None
+
+
+_clipboard_singleton = None
 
 
 class QApplication:
@@ -1389,6 +1623,40 @@ class QApplication:
 
     @staticmethod
     def instance(): return _app
+
+    @staticmethod
+    def clipboard():
+        global _clipboard_singleton
+        if _clipboard_singleton is None:
+            _clipboard_singleton = QClipboard()
+        return _clipboard_singleton
+
+    @staticmethod
+    def setOverrideCursor(c):
+        global _app
+        if _app is not None:
+            _app.__dict__['_override_cursor'] = c
+        return None
+
+    @staticmethod
+    def overrideCursor():
+        global _app
+        return None if _app is None else _app.__dict__.get('_override_cursor')
+
+    @staticmethod
+    def restoreOverrideCursor():
+        global _app
+        if _app is not None:
+            _app.__dict__.pop('_override_cursor', None)
+        return None
+
+    @staticmethod
+    def keyboardModifiers():
+        return Qt.KeyboardModifier.NoModifier
+
+    @staticmethod
+    def mouseButtons():
+        return Qt.MouseButton.NoButton
 
     @staticmethod
     def setStyle(style='Fusion'):
@@ -1452,8 +1720,6 @@ class QApplication:
     def setOrganizationName(self, s): pass
     def setApplicationVersion(self, s): pass
     def setQuitOnLastWindowClosed(self, b): pass
-    def setOverrideCursor(self, c): pass
-    def restoreOverrideCursor(self): pass
     def setWindowIcon(self, i): pass
     def setFont(self, f): pass
     def font(self): return QFont()
@@ -1662,6 +1928,8 @@ class QWidget(QObject):
         _send({'t': 'tree', 'root': self.to_json()})
 
     def layout(self): return self._layout
+
+    def viewport(self): return self
 
     def setObjectName(self, name):
         super().setObjectName(name)
@@ -2585,15 +2853,82 @@ class QMainWindow(QWidget):
     def saveGeometry(self): return b''
 
 
+class _MessageBoxButton:
+    def __init__(self, text='', role=0):
+        self._text = str(text)
+        self._role = role
+
+    def text(self):
+        return self._text
+
+    def setText(self, text):
+        self._text = str(text)
+
+
 class QMessageBox(metaclass=_CompatMeta):
+    # Qt bitmask values; nested enums below expose the same members.
     About = 1
-    Information = 2
-    Warning = 3
-    Critical = 4
-    Yes = 5
-    No = 6
-    Ok = 7
-    Cancel = 8
+    Information = 1
+    Warning = 2
+    Critical = 3
+    Ok = 0x00000400
+    Save = 0x00000800
+    SaveAll = 0x00001000
+    Open = 0x00002000
+    Yes = 0x00004000
+    YesToAll = 0x00008000
+    No = 0x00010000
+    NoToAll = 0x00020000
+    Abort = 0x00040000
+    Retry = 0x00080000
+    Ignore = 0x00100000
+    Close = 0x00200000
+    Cancel = 0x00400000
+    Discard = 0x00800000
+    Help = 0x01000000
+    Apply = 0x02000000
+    Reset = 0x04000000
+    RestoreDefaults = 0x08000000
+
+    class Icon(_Enum):
+        NoIcon = 0
+        Question = 4
+        Information = 1
+        Warning = 2
+        Critical = 3
+
+    class ButtonRole(_Enum):
+        InvalidRole = -1
+        AcceptRole = 0
+        RejectRole = 1
+        DestructiveRole = 2
+        ActionRole = 3
+        HelpRole = 4
+        YesRole = 5
+        NoRole = 6
+        ResetRole = 7
+        ApplyRole = 8
+
+    class StandardButton(_Enum):
+        NoButton = 0
+        Ok = 0x00000400
+        Save = 0x00000800
+        SaveAll = 0x00001000
+        Open = 0x00002000
+        Yes = 0x00004000
+        YesToAll = 0x00008000
+        No = 0x00010000
+        NoToAll = 0x00020000
+        Abort = 0x00040000
+        Retry = 0x00080000
+        Ignore = 0x00100000
+        Close = 0x00200000
+        Cancel = 0x00400000
+        Discard = 0x00800000
+        Help = 0x01000000
+        Apply = 0x02000000
+        Reset = 0x04000000
+        RestoreDefaults = 0x08000000
 
     @staticmethod
     def about(parent, title, text): _send({'t': 'message', 'title': title, 'text': text, 'kind': 'about'})
@@ -2617,19 +2952,54 @@ class QMessageBox(metaclass=_CompatMeta):
     def __init__(self, parent=None):
         self._title = ''
         self._text = ''
+        self._info = ''
+        self._buttons = []
+        self._default = None
+        self._clicked = None
 
     def setWindowTitle(self, t): self._title = t
-    def setText(self, t): self._text = t
-    def setIcon(self, i): pass
-    def setStandardButtons(self, b): pass
+    def setText(self, t): self._text = str(t)
+    def setInformativeText(self, t): self._info = str(t)
+    def setDetailedText(self, t): pass
+    def setTextFormat(self, f): pass
+    def setIcon(self, i): self._icon = i
+    def setIconPixmap(self, p): pass
+    def setStandardButtons(self, b): self._standard = b
+    def setDefaultButton(self, b): self._default = b
+    def addButton(self, *args):
+        if len(args) >= 2:
+            text, role = args[0], args[1]
+        elif args:
+            # addButton(StandardButton) or addButton(button)
+            b = args[0]
+            if isinstance(b, _MessageBoxButton):
+                return b
+            text, role = str(b), 0
+        else:
+            text, role = '', 0
+        btn = _MessageBoxButton(text, role)
+        self._buttons.append(btn)
+        return btn
+
+    def clickedButton(self):
+        if self._clicked is not None:
+            return self._clicked
+        if self._buttons:
+            return self._buttons[0]
+        return None
+
+    def defaultButton(self):
+        return self._default
+
     def exec(self):
         if not _server_port:
-            return QMessageBox.Ok
+            return self._answer()
         mid = next(_ids)
         ev = threading.Event()
         _acks[mid] = ev
+        body = self._text + (('\n\n' + self._info) if self._info else '')
         _send({'t': 'message', 'id': mid, 'title': self._title,
-               'text': self._text, 'kind': 'question'})
+               'text': body, 'kind': 'question'})
         # Pump while waiting: exec() may be called from a slot, i.e. from
         # inside the event loop itself.
         started = time.time()
@@ -2637,7 +3007,27 @@ class QMessageBox(metaclass=_CompatMeta):
             _drain_events()
             time.sleep(0.02)
         _acks.pop(mid, None)
+        return self._answer()
+
+    def _answer(self):
+        if self._default is not None:
+            if not isinstance(self._default, int):
+                self._clicked = self._default
+                return 0
+            return int(self._default)
+        if self._buttons:
+            self._clicked = self._buttons[0]
+            return 0
         return QMessageBox.Ok
+
+    def exec_(self):
+        return self.exec()
+
+    def open(self):
+        self.show()
+
+    def done(self, r):
+        self._result = r
 
     def __getattr__(self, name):
         if name.startswith('_'):
@@ -3085,6 +3475,12 @@ class QDialog(QWidget):
     _widget_type = 'dialog'
     accepted = pyqtSignal()
     rejected = pyqtSignal()
+    Accepted = 1
+    Rejected = 0
+
+    class DialogCode(_Enum):
+        Rejected = 0
+        Accepted = 1
 
     def exec(self):
         # Modal dialogs keep the script inside a nested event loop until the
@@ -3167,6 +3563,12 @@ class QFileDialog(metaclass=_CompatMeta):
         ShowDirsOnly = 1
         DontResolveSymlinks = 2
         ReadOnly = 4
+        DontConfirmOverwrite = 8
+        DontUseNativeDialog = 16
+
+    class DialogCode(_Enum):
+        Rejected = 0
+        Accepted = 1
 
     def __init__(self, parent=None, caption='', directory='', filter=''):
         self._parent = parent

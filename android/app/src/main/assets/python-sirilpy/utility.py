@@ -431,7 +431,6 @@ def _stream_output(process):
 _ANDROID_UNAVAILABLE = {
     "opencv-python": "OpenCV has no Android wheel for Python.",
     "opencv-contrib-python": "OpenCV has no Android wheel for Python.",
-    "pyside6": "PySide6 has no Android wheel; use PyQt6.",
     "pillow": "Pillow is bundled from the Termux package; pip cannot replace it.",
     "psutil": "psutil is bundled from the Termux package; pip cannot replace it.",
     "pandas": "pandas has no Android wheel.",

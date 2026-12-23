@@ -111,6 +111,13 @@ def pyqtProperty(*args, **kwargs):
     return wrap
 
 
+# PySide6 spells the same decorators as classes; scripts decorate slots and
+# properties with @Slot(...) / @Property(...), so expose real decorators
+# instead of the generic tolerant stubs.
+Slot = pyqtSlot
+Property = pyqtProperty
+
+
 # ---------------------------------------------------------------------------
 # value / geometry types
 # ---------------------------------------------------------------------------
