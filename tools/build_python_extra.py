@@ -41,6 +41,11 @@ PACKAGES = [
     "semantic-version", "attrs",
     # Watchdog (StorageFriendlyStacking), qtpy/qt-themes (Naztronomy).
     "watchdog", "qt-themes", "qtpy",
+    # AstroT3k helper package and the SMB client used by AstroT3kFetch;
+    # cryptography comes from the Termux python-cryptography package.
+    "astrot3k-common", "smbprotocol", "pyspnego",
+    # cffi (loaded by the compiled cryptography bindings) needs pycparser.
+    "pycparser",
 ]
 
 

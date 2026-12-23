@@ -50,3 +50,7 @@ gwcs
 qt-themes
 qtpy
 watchdog
+cryptography
+pyspnego
+smbprotocol
+astrot3k-common

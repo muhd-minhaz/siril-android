@@ -55,6 +55,11 @@ android {
             // Needed for the bundled CPython launcher: it must exist as a
             // real executable file (app data is noexec on Android 10+).
             useLegacyPackaging = true
+            // The bundled Termux/PyPI libraries are prebuilt and some rely
+            // on their original segment layout (llvm-strip can move a LOAD
+            // segment's file offset off its page-aligned virtual address,
+            // which makes Android's linker misread the dynamic section).
+            keepDebugSymbols += "**/*.so"
         }
     }
 }

@@ -83,6 +83,7 @@ PYTHON_DIRS = {
     "python-psutil": "psutil",
     "python-contourpy": "contourpy",
     "python-kiwisolver": "kiwisolver",
+    "python-cryptography": "cryptography",
     "libc++": "libcxx",
     "libopenblas": "openblas",
 }
@@ -91,7 +92,8 @@ PYTHON_DIRS = {
 # into python-site.zip. These are the compiled modules that have no Android
 # wheels on PyPI; the pure-Python helpers come from PyPI below.
 TERMUX_SITE_TREES = ["numpy", "scipy", "onnxruntime", "pillow", "psutil",
-                     "matplotlib", "contourpy", "kiwisolver"]
+                     "matplotlib", "contourpy", "kiwisolver",
+                     "cryptography"]
 
 # aarch64 manylinux wheels repacked for Android by tools/patch_manylinux.py
 # (astropy, pyerfa, PyYAML, ...). Downloaded from deps/wheels-manylinux.txt.
@@ -659,7 +661,8 @@ def stage_wheels():
               "typing-extensions", "asdf", "asdf-standard", "asdf-astropy",
               "asdf-coordinates-schemas", "asdf-transform-schemas",
               "asdf-wcs-schemas", "gwcs", "jmespath", "semantic-version",
-              "attrs", "watchdog", "qt-themes", "qtpy"]
+              "attrs", "watchdog", "qt-themes", "qtpy", "astrot3k-common",
+              "smbprotocol", "pyspnego", "pycparser"]
     missing = [w for w in wanted if dist(w) not in packages]
     if not missing:
         print(f"wheels: all {len(wanted)} present in deps/pure-wheels")

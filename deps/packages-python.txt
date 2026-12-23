@@ -22,3 +22,4 @@ python-psutil
 matplotlib
 python-contourpy
 python-kiwisolver
+python-cryptography

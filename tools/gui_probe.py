@@ -55,7 +55,7 @@ ASSETS_ROOT = os.path.abspath(os.path.join(
 # tools/build_python_extra.py, including astroquery and asdf). cv2, torch and
 # friends are genuinely absent on Android/ARM64, so they must stay out.
 BUNDLED = {
-    "pyqt6", "numpy", "scipy", "onnxruntime", "skywrapped", "requests",
+    "pyqt6", "pyside6", "numpy", "scipy", "onnxruntime", "skywrapped", "requests",
     "packaging", "tifffile", "tiffile", "imageio", "send2trash", "pytz",
     "platformdirs", "appdirs", "tzlocal", "exifread",
     "largestinteriorrectangle", "certifi", "idna", "urllib3",
@@ -66,6 +66,7 @@ BUNDLED = {
     "beautifulsoup4", "html5lib", "asdf", "asdf-astropy", "gwcs",
     "fonttools", "cycler", "pyparsing", "python-dateutil", "six",
     "watchdog", "qt_themes", "qtpy",
+    "astrot3k-common", "smbprotocol", "pyspnego", "cryptography",
 }
 
 
@@ -398,6 +399,9 @@ def _run_single(script_path, port, tmpdir, verbose):
     os.environ["SIRIL_QT_PORT"] = str(port)
     os.environ["SIRIL_SHM_DIR"] = tmpdir
     os.environ["TMPDIR"] = tmpdir
+    # Scripts launched by Siril's Scripts menu inherit the socket path and check
+    # it to distinguish "inside Siril" from a standalone launch (e.g. AstroT3k).
+    os.environ["MY_SOCKET"] = os.path.join(tmpdir, "probe.sock")
     sys.path.insert(0, SHIM_ROOT)
     # Pure-Python packages the APK pre-seeds into the user site directory
     # (tifffile fallback, pytz, platformdirs, ...). They live under deps/ in a
@@ -429,6 +433,8 @@ def _run_single(script_path, port, tmpdir, verbose):
     QtW.QMessageBox.warning = staticmethod(lambda *a, **k: QtW.QMessageBox.Ok)
     QtW.QMessageBox.critical = staticmethod(lambda *a, **k: QtW.QMessageBox.Ok)
     QtW.QMessageBox.question = staticmethod(lambda *a, **k: QtW.QMessageBox.No)
+    QtW.QMessageBox.exec = lambda self: QtW.QMessageBox.No
+    QtW.QMessageBox.exec_ = lambda self: QtW.QMessageBox.No
 
     if not verbose:
         sys.stdout = io.StringIO()
@@ -546,8 +552,10 @@ def main():
     # use a different import name.
     import_names = {
         "pillow": "PIL", "pyerfa": "erfa", "pywavelets": "pywt",
+        "pyside6": "PySide6",
         "pyyaml": "yaml", "python-dateutil": "dateutil",
         "beautifulsoup4": "bs4", "fonttools": "fontTools",
+        "pyspnego": "spnego", "astrot3k-common": "astrot3k_common",
     }
     host_checked = {
         import_names.get(n, n.replace("-", "_")) for n in BUNDLED
