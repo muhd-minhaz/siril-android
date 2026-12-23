@@ -1783,3 +1783,62 @@ PySide6).
 All temporary device test artifacts were removed from `/data/local/tmp`,
 followed by `pm clear` and a clean relaunch; the app was left installed
 with `.python_v41` extracted.
+
+## PySide6 compatibility and AstroT3k/Naztronomy dependencies (2026-12-24)
+
+Added a PySide6 facade over the PyQt6 shim and bundled the remaining pure-Python
+and Termux packages needed by the PySide6 scripts:
+
+- **PySide6 facade (`assets/pyqt6-shim/PySide6/`).** 25 forwarder modules
+  re-export the PyQt6 shim classes, enums and decorators, with a minimal
+  `shiboken6` shim and `PySide6-6.7.0`/`shiboken6-6.7.0` dist-info metadata.
+  Removed `pyside6` from the Android fail-fast list in
+  `assets/python-sirilpy/utility.py`.
+- **Shim completions found by the PySide6 scripts.** Added real
+  `Slot`/`Property` decorators, `QThread` lifecycle (`started`, `isFinished`,
+  `exit`, static sleeps, `currentThread`, `moveToThread`/`thread`), single-shot
+  `QTimer`, `QEvent.Type`, `QImage.copy`/`flipped`/`mirrored`, a flexible
+  `QPainter` (rect/line/text overloads and brush conversion), rich
+  `QMessageBox` buttons/enums/`exec`, `QDialog.DialogCode`, `QFileDialog`
+  flags, `QClipboard`/`QApplication.clipboard()`, static override cursors and
+  `QWidget.viewport()`. Added 11 tolerant PyQt6 stub modules (`QtSql`,
+  `QtConcurrent`, `QtQml`, `QtQuick`, `QtQuickWidgets`, `QtWebChannel`,
+  `QtWebSockets`, `Qt3DCore`, `Qt3DRender`, `QtCharts`, `QtDataVisualization`)
+  for imports that have no real API use.
+- **Python packages.** Bundled `astrot3k-common`, `smbprotocol`, `pyspnego`
+  and `pycparser` as checked-in pure wheels; added the Termux
+  `python-cryptography` (51.0.1) package and the PyPI manylinux aarch64
+  `cffi` 2.1.1 wheel, patched by `tools/patch_manylinux.py`. `cryptography`'s
+  Rust `_rust.abi3.so` needs `_cffi_backend`, which the cffi wheel supplies.
+  Updated `deps/packages-python.txt`, `deps/wheels-manylinux.txt`,
+  `tools/fetch_deps.py`, `tools/build_python_extra.py` and
+  `tools/probe-requirements.txt`.
+- **Gradle packaging.** `android/app/build.gradle.kts` sets
+  `packaging.jniLibs.keepDebugSymbols += "**/*.so"` so AGP does not strip the
+  prebuilt Termux/PyPI libraries and shift their LOAD segments.
+- **Extraction markers.** Bumped `MainActivity.kt` markers to `.python_v43`
+  and `.python_extra_v4`.
+- **Probe updates.** `tools/gui_probe.py` recognizes the new distributions,
+  sets `MY_SOCKET` like the app launcher, and stubs `QMessageBox.exec`.
+  `tools/test_shim.py` covers the PySide6/shiboken APIs.
+
+Verification (2026-12-24): `tools/test_shim.py` passes (78 script names,
+10 submodules, tree JSON 2592 bytes). Host `gui_probe.py` over 95 scripts
+reports 52 `PASS`, 24 `DEPS`, 14 `EXIT`, 3 `TK`, 1 `TIMEOUT` (SyQon/Starless
+downloading/needing torch), 0 `FAIL`. Rebuilt `app-debug.apk`; the native
+libraries including `libpy__rust.abi3.so` and `libpy__cffi_backend...so`
+match `jniLibs`. On the POCO X5 Pro (Android 14, arm64-v8a) with the loaded
+`input.tif` image (4624x3472 RGB), the device import/API test passed:
+PySide6/shiboken6 6.7.0 and Qt stubs import, cryptography 51.0.1 Fernet works,
+spnego/smbprotocol/smbclient/astrot3k_common import and all shim checks pass.
+The 9 scripts importing PySide6 were probed with a fake `SirilInterface`:
+`AstroT3kStack`, `AstroT3kAnnotate`, `AstroT3kFetch`,
+`Naztronomy-Mono_PP` and `Naztronomy-OSC_PP` constructed their widget trees
+and reached the event loop; the four `SyQon` scripts still fail on missing
+`torch`. `AstroT3kAnnotate.py` was then copied into `files/scripts/_probe`,
+launched from the Scripts menu in the real app with the loaded image, and its
+PySide6 window built (UI tree showed the tool window, Load from Siril, WCS
+info and controls; logcat showed QtGui pixmap decode); it was closed via
+Force Stop. All temporary device scripts, probe images and app test data
+(`files/scripts/_probe`, `.cache`, probe shm dirs/sockets) were removed.
+

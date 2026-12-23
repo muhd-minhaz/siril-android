@@ -36,9 +36,11 @@ availability and some desktop-only GUI tools (see [Known limitations](#known-lim
 - Python 3.14 (Termux aarch64 build) with `sirilpy`, `numpy`, `scipy`,
   `onnxruntime`, `astropy`/`pyerfa`/`PyYAML`/`astropy-healpix`, `lz4`,
   `PyWavelets`, `Pillow`, `psutil`, `matplotlib`, `astroquery`, `asdf`/`gwcs`,
-  `ssl`/TLS, `pip`, and a PyQt6 compatibility shim that lets many third-party
-  Siril scripts open their real Qt GUIs (for example VeraLux,
-  `Statistical_Stretch`, `NarrowbandNormalization`, CosmicClarity Denoise).
+  `cryptography`/`cffi`, `smbprotocol`/`pyspnego`/`astrot3k-common`,
+  `ssl`/TLS, `pip`, and a PyQt6 compatibility shim plus a PySide6 facade that
+  let third-party Siril scripts open their real Qt GUIs (for example VeraLux,
+  `Statistical_Stretch`, `NarrowbandNormalization`, CosmicClarity Denoise,
+  `AstroT3kStack`, `AstroT3kAnnotate`, `Naztronomy-Mono_PP`).
 - `QFileDialog` is bridged to a native Android file picker so Python scripts
   can browse the real filesystem.
 
@@ -51,7 +53,7 @@ compatibility sweep and [STATUS.md](STATUS.md) for the development log.
 |---|---|
 | `android/` | Android app: Kotlin/Compose UI, JNI bridge, Gradle build |
 | `android/app/src/main/cpp/` | JNI bridge, headless GUI stubs, native CMake build |
-| `android/app/src/main/assets/pyqt6-shim/` | Pure-Python PyQt6 compatibility layer |
+| `android/app/src/main/assets/pyqt6-shim/` | Pure-Python PyQt6 compatibility layer, PySide6 facade and `shiboken6` stand-in |
 | `android/app/src/main/assets/python-sirilpy/` | Bundled `sirilpy` client |
 | `android/app/src/main/assets/python-*.zip` | Generated CPython stdlib, site-packages, pip and extra wheels (ignored; see below) |
 | `siril/` | Patched Siril 1.4.5 source tree |
@@ -141,16 +143,17 @@ The APK is roughly 225 MB and is debug-signed.
 CPython 3.14 comes from Termux and is bundled as `libpython3.14.so` plus the
 launcher. The standard library, site-packages (numpy, scipy, onnxruntime,
 Pillow, psutil, matplotlib, astropy/pyerfa/PyYAML/astropy-healpix, lz4,
-PyWavelets, requests, astroquery/asdf, qtpy/qt-themes and the pure-Python
-helpers) and pip
+PyWavelets, cryptography, requests, astroquery/asdf, smbprotocol/pyspnego,
+astrot3k-common, qtpy/qt-themes and the pure-Python helpers) and pip
 ship as zip assets and are extracted into the app's private storage on first
 launch (the extraction is versioned with a marker file, so app updates refresh
 them).
 
 Compiled packages come from two sources: Termux debs for numpy, scipy,
-onnxruntime, Pillow, psutil and matplotlib (with contourpy, kiwisolver and
-qhull), and PyPI aarch64 manylinux wheels for astropy, pyerfa, PyYAML,
-astropy-healpix, lz4 and PyWavelets.
+onnxruntime, Pillow, psutil, matplotlib (with contourpy, kiwisolver and
+qhull) and cryptography (with its Rust bindings), and PyPI aarch64 manylinux
+wheels for astropy, pyerfa, PyYAML, astropy-healpix, lz4, PyWavelets and
+cffi (with embedded libffi for cryptography).
 `tools/patch_manylinux.py` rewrites the manylinux ELF objects in place (bionic
 SONAMEs, unversioned symbols and a `libpy.so` glibc compatibility shim built
 from `android/app/src/main/cpp/glibc_compat.c`, relocating `.dynstr` when a
@@ -168,14 +171,16 @@ APK.
 
 - **Third-party dependency wheels.** Packages without Android/ARM64 builds
   cannot be installed by scripts: `cv2` (OpenCV), `numba`, `scikit-image`,
-  `imagecodecs`, `sep`, `spandrel`/`torch`, `PySide6`, `pandas`,
+  `imagecodecs`, `sep`, `spandrel`/`torch`, `pandas`,
   `pydantic-core` (and therefore `google-genai`), `vispy` and `GaiaXPy`.
   Scripts that need them fail fast with an actionable message. `astropy`,
   `Pillow`, `psutil`, `matplotlib`, `astroquery`, `asdf`/`gwcs`, `lz4`,
-  `PyWavelets`, pure-Python helpers and `qtpy`/`qt-themes` are
-  bundled, but scripts that also require OpenCV, a compiled scientific package
-  or a desktop-only helper binary remain blocked. This is the main reason some
-  popular scripts (RC-Astro tools, VeraLux Curves/Nox) do not run yet.
+  `PyWavelets`, `cryptography`/`cffi`, `smbprotocol`/`pyspnego`,
+  `astrot3k-common`, pure-Python helpers, `qtpy`/`qt-themes`, PyQt6 and the
+  PySide6 facade are bundled, but scripts that also require OpenCV, a compiled
+  scientific package or a desktop-only helper binary remain blocked. This is
+  the main reason some popular scripts (RC-Astro tools, VeraLux Curves/Nox,
+  the SyQon torch tools) do not run yet.
 - **x86_64 ABI** is not built; only `arm64-v8a` is packaged.
 - **Video** (FFMS2/FFmpeg) and git integration are disabled.
 - **Custom Qt painting.** Scripts that draw with `QPainter.paintEvent` or

@@ -8,7 +8,8 @@ changing code.
 A native Android port of Siril 1.4.5. Siril's C engine is compiled for
 `arm64-v8a` and runs headlessly; Kotlin/Jetpack Compose provides the UI and
 talks to the engine over JNI. Python scripting runs on a bundled CPython 3.14
-with `sirilpy` and a pure-Python PyQt6 compatibility shim.
+with `sirilpy`, a pure-Python PyQt6 compatibility shim and a PySide6 facade
+over that shim.
 
 ## Golden rules
 
@@ -37,6 +38,7 @@ with `sirilpy` and a pure-Python PyQt6 compatibility shim.
 | `android/app/src/main/java/org/siril/android/` | Kotlin UI, controller, JNI wrapper |
 | `android/app/src/main/cpp/` | JNI bridge, headless GUI stubs, CMake build |
 | `android/app/src/main/assets/pyqt6-shim/PyQt6/` | Qt compatibility layer (`_shim.py`, `_compat.py`) |
+| `android/app/src/main/assets/pyqt6-shim/PySide6/` | PySide6 facade over the PyQt6 shim, `shiboken6` stand-in and dist-info |
 | `android/app/src/main/assets/python-sirilpy/` | Bundled `sirilpy` client |
 | `siril/` | Patched Siril source (engine only; GUI sources stubbed) |
 | `tools/` | Shim tests, script sweep, SONAME patching |
@@ -66,8 +68,9 @@ Do not edit `android/app/src/main/jniLibs/` or `deps/` by hand; regenerate them.
 
 ## Tests
 
-- `python tools/test_shim.py` — offline import/API check for the PyQt6 shim.
-  Run it after any shim change; CI runs it too.
+- `python tools/test_shim.py` — offline import/API check for the PyQt6 shim,
+  PySide6 facade and `shiboken6` stand-in. Run it after any shim change; CI
+  runs it too.
 - `python tools/gui_probe.py --repo <siril-scripts>` — offline GUI probe: builds
   every script's widget tree against the shim with the real bundled `sirilpy`
   (transport stubbed) and reports `PASS`/`DEPS`/`TK`/`EXIT`/`HOSTPY`/`FAIL`.
@@ -89,10 +92,12 @@ has no Android/ARM64 build, it belongs in the fail-fast list in
 - Widget tree dumps come from `uiautomator dump`; tap coordinates from there,
   not from screenshots.
 - After editing the shim in the APK assets, either rebuild the APK or push
-  `_shim.py`/`_compat.py` into the app's `files/python/lib/python3.14/site-packages/PyQt6/`
-  and delete `PyQt6/__pycache__`.
-- Bump the Python extraction marker in `MainActivity.kt` (`.python_vNN`) when
-  packaged Python assets change in a way that must overwrite existing files.
+  `_shim.py`/`_compat.py` (and any `PySide6/` facade module) into the app's
+  `files/python/lib/python3.14/site-packages/` and delete the corresponding
+  `__pycache__`.
+- Bump the Python extraction marker in `MainActivity.kt` (`.python_vNN` or
+  `.python_extra_vN`) when packaged Python assets change in a way that must
+  overwrite existing files.
 
 ## Workflow
 

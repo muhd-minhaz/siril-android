@@ -19,23 +19,31 @@ are individually broken. Fixing the environment fixes whole failure classes:
 | Qt value semantics | matplotlib's Qt backend and qtpy need enum `.value`/callable enums, `PyQt6.sip`, `QLibraryInfo.version()`, `QScreen`, `QIconEngine`, `pyqtProperty` | `_shim.py`, `_compat.py`, new `PyQt6/sip.py` | **fixed** |
 | matplotlib Qt backend | `backend_qtagg` needs QToolBar actions/widgets, menu actions, `QGraphics*` items, selection-model signals, `QColor`/`QPalette` helpers | shim additions (host import/render verified) | **fixed** |
 | qtpy / qt-themes | `qtpy` selects PyQt6 and probes `sip.wrappertype`, event classes and action classes; `qt_themes` builds a full `QPalette` | shim `sip` stand-in, event classes, `QActionGroup`, `QShortcut`, `QUndoStack`, `QOpenGLWidget`, palette/color implementation | **fixed** (host) |
-| Pure-python deps | `tifffile`, `pytz`, `platformdirs`, `appdirs`, `tzlocal`, `send2trash`, `exifread`, `largestinteriorrectangle`, `imageio`, `fonttools`, `cycler`, `pyparsing`, `python-dateutil`, `six`, `astroquery`, `pyvo`, `keyring`, `beautifulsoup4`, `html5lib`, `asdf*`, `gwcs`, `jmespath`, `semantic-version`, `attrs`, `watchdog`, `qt-themes`, `qtpy` | `assets/python-extra.zip` seeded into `files/python-user` on first run | **fixed** |
-| Compiled packages | `numpy`, `scipy`, `onnxruntime`, Pillow, psutil, matplotlib/contourpy/kiwisolver/qhull | Termux packages merged into `python-site.zip`; their native closure is copied to `jniLibs` by `tools/fetch_deps.py assemble` | **fixed** |
+| Pure-python deps | `tifffile`, `pytz`, `platformdirs`, `appdirs`, `tzlocal`, `send2trash`, `exifread`, `largestinteriorrectangle`, `imageio`, `fonttools`, `cycler`, `pyparsing`, `python-dateutil`, `six`, `astroquery`, `pyvo`, `keyring`, `beautifulsoup4`, `html5lib`, `asdf*`, `gwcs`, `jmespath`, `semantic-version`, `attrs`, `watchdog`, `qt-themes`, `qtpy`, `astrot3k-common`, `smbprotocol`, `pyspnego`, `pycparser` | `assets/python-extra.zip` seeded into `files/python-user` on first run | **fixed** |
+| Compiled packages | `numpy`, `scipy`, `onnxruntime`, Pillow, psutil, matplotlib/contourpy/kiwisolver/qhull, cryptography | Termux packages merged into `python-site.zip`; their native closure is copied to `jniLibs` by `tools/fetch_deps.py assemble` | **fixed** |
 | `tifffile.imsave` removed upstream | CosmicClarity scripts still import it | appended alias in the bundled `tifffile` | **fixed** |
 | GPU probing | `nvidia-smi` missing | `gpuhelper.py` catches `OSError` | **fixed** |
-| Unavailable packages | pip has no Android wheel and no compiler on device | fail-fast messages in `assets/python-sirilpy/utility.py` for `opencv-python`, `PySide6`, `pandas`, `numba`, `scikit-image`, `imagecodecs`, `torch`, `sep`, `vispy`, ... | **fixed** |
+| PySide6 imports | PySide6 scripts import `PySide6`, `PySide6.QtWidgets`, `shiboken6`, and use `@Slot`/`@Property`, `QThread`/`QTimer`, `QImage.flipped`/`mirrored`, flexible `QPainter` calls, `QMessageBox` enums/buttons and `QClipboard` | `PySide6`/`shiboken6` facade over the PyQt6 shim (25 forwarder modules + dist-info 6.7.0), shim completions, and 11 tolerant extra Qt stub modules | **fixed** |
+| Unavailable packages | pip has no Android wheel and no compiler on device | fail-fast messages in `assets/python-sirilpy/utility.py` for `opencv-python`, `pandas`, `numba`, `scikit-image`, `imagecodecs`, `torch`, `sep`, `vispy`, ... | **fixed** |
 
 ## Measured result
 
-Offline GUI probe (`tools/gui_probe.py`, 95 scripts, 2026-12-21):
+Offline GUI probe (`tools/gui_probe.py`, 95 scripts, 2026-12-24):
 
-| Result | 2026-12-16 | 2026-12-21 |
-|---|---|---|
-| GUI built and reached its event loop (`PASS`) | 17 | 45 |
-| stopped on its own: no image, sequence or folder selected (`EXIT`) | 10 | 13 |
-| still blocked by a package with no Android build (`DEPS`) | 65 | 34 |
-| tkinter, which does not exist on Android (`TK`) | 3 | 3 |
-| traceback, i.e. a shim gap (`FAIL`) | 0 | 0 |
+| Result | 2026-12-16 | 2026-12-21 | 2026-12-24 |
+|---|---|---|---|
+| GUI built and reached its event loop (`PASS`) | 17 | 45 | 52 |
+| stopped on its own: no image, sequence or folder selected (`EXIT`) | 10 | 13 | 14 |
+| still blocked by a package with no Android build (`DEPS`) | 65 | 34 | 24 |
+| tkinter, which does not exist on Android (`TK`) | 3 | 3 | 3 |
+| traceback, i.e. a shim gap (`FAIL`) | 0 | 0 | 0 |
+| timed out (`TIMEOUT`) | 0 | 0 | 1 |
+
+The 2026-12-24 run reports **0 FAIL** and adds `PySide6` plus
+`cryptography`/`cffi`/`pycparser` and `astrot3k-common`/`smbprotocol`/`pyspnego`
+to the bundled runtime. The single `TIMEOUT` is `SyQon/Starless`, which needs
+`torch` and tries to download a large model; it is a dependency wall, not a
+shim failure.
 
 The 2026-12-21 run reports **0 FAIL**. `astropy` is no longer a blocker
 (31 -> 0), `matplotlib` is no longer a blocker (7 -> 0), and `astroquery`,
@@ -61,25 +69,35 @@ sweep gave 22 `PASS` (including `DG_Modern_Annotator`,
 scripts), 2 scripts that stop because the standalone test runner lacks
 `MY_SOCKET` (`RegistrationInspector`, `plot3D`), and the 2 expected
 fail-fast blocks (`Galaxy_Annotations` -> pandas, `AstroT3kAnnotate` ->
-PySide6). Device test artifacts were removed and the app was left on a
-clean `pm clear` install.
+PySide6).
+
+On-device (same phone, `.python_v43` APK built 2026-12-24): the PySide6
+import/API test passed on the loaded `input.tif` (4624x3472 RGB):
+`PySide6`/`shiboken6` 6.7.0 and the Qt stubs import, `cryptography 51.0.1`
+Fernet works, `spnego`/`smbprotocol`/`smbclient`/`astrot3k_common` import,
+and the shim widget tests pass. Probing the 9 scripts that import PySide6
+with a fake `SirilInterface`: `AstroT3kStack`, `AstroT3kAnnotate`,
+`AstroT3kFetch`, `Naztronomy-Mono_PP` and `Naztronomy-OSC_PP` built their
+GUIs and reached the event loop; the four `SyQon` scripts fail on missing
+`torch`. `AstroT3kAnnotate.py` launched from the Scripts menu in the real
+app with the loaded image and built its PySide6 window (UI dump showed the
+annotation tool, Load from Siril, WCS info and controls; `QtGui` logged a
+pixmap decode). Device test scripts and temporary app data were removed
+afterwards.
 
 ## What blocks the rest
 
-Frequency among the 34 blocked scripts (offline probe, 2026-12-21):
-
-```
-13  opencv-python     9  PySide6 / pyside6     2  imagecodecs
- 2  numba              1  vispy                 1  sep
- 1  spandrel           1  scikit-image          1  pandas
- 1  GaiaXPy            1  plotly                1  google-genai
-```
+Remaining blockers among the 24 `DEPS` scripts (offline probe, 2026-12-24):
+13 need `opencv-python`, the four `SyQon` scripts need `torch`, and the rest
+need one of `imagecodecs`, `sep`, `spandrel`, `numba`, `pandas`, `GaiaXPy`,
+`scikit-image`, `plotly`, `google-genai` or `vispy` (some scripts need more
+than one, so these do not simply sum to 24).
 
 * **OpenCV (`cv2`)** has no usable Android Python wheel for CPython 3.14;
   13 scripts need it. It is the largest remaining blocker.
-* **PySide6** (7 direct imports + 2 scripts that only call
-  `ensure_installed("pyside6")`) is a separate Qt binding, not provided.
-  `Naztronomy-OSC/Mono_PP` otherwise use PyQt6/qtpy/qt-themes.
+* **PySide6** is now provided by a facade over the PyQt6 shim, so the
+  AstroT3k and Naztronomy PySide6 scripts construct their GUIs. The `SyQon`
+  scripts import PySide6 as well but additionally need `torch`.
 * **imagecodecs/sep/spandrel/pandas/numba/scikit-image/GaiaXPy/plotly/google-genai**
   either need compiled C/C++/Rust extensions or heavy native dependencies
   (torch, LLVM, pyarrow, h5py) without Android ARM64 builds. `plotly` is pure
