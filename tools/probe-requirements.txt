@@ -1,15 +1,16 @@
 # Host dependencies for tools/gui_probe.py and tools/test_shim.py.
 #
-# These are the same pure-Python packages the APK bundles in
-# assets/python-site.zip, so the probe sees the same import surface the device
-# does. Use the interpreter that also has numpy (3.14 matches the device):
+# These are the same packages the APK bundles in assets/python-site.zip, so
+# the probe sees the same import surface the device does. Use the interpreter
+# that also has numpy (3.14 matches the device):
 #
 #   py -3.14 -m pip install -r tools/probe-requirements.txt
 #   py -3.14 tools/gui_probe.py --repo /path/to/siril-scripts
 #
-# astropy, opencv-python, matplotlib, torch, numba and friends are deliberately
-# absent: they have no Android/ARM64 build, and the probe must report that wall
-# the same way the device does (see SCRIPT_COMPAT.md).
+# opencv-python, torch, numba and friends are deliberately absent: they have
+# no usable Android/ARM64 build, and the probe must report that wall the same
+# way the device does (see SCRIPT_COMPAT.md). matplotlib and astroquery are
+# bundled, so the host needs them too.
 numpy
 scipy
 onnxruntime
@@ -25,3 +26,31 @@ appdirs
 tzlocal
 exifread
 largestinteriorrectangle
+pillow
+psutil
+astropy
+pyerfa
+astropy-healpix
+lz4
+PyWavelets
+matplotlib
+fonttools
+cycler
+pyparsing
+python-dateutil
+six
+astroquery
+pyvo
+keyring
+beautifulsoup4
+html5lib
+asdf
+asdf-astropy
+gwcs
+qt-themes
+qtpy
+watchdog
+cryptography
+pyspnego
+smbprotocol
+astrot3k-common

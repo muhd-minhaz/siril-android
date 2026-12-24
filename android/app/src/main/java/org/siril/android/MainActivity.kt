@@ -134,7 +134,7 @@ class MainActivity : ComponentActivity() {
         // Python assets are unpacked once. Extension symlinks, however, must
         // be rebuilt whenever an app update changes nativeLibraryDir, or the
         // interpreter sees dangling links and cannot import _posixsubprocess.
-        val pyMarker = File(filesDir, ".python_v35")
+        val pyMarker = File(filesDir, ".python_v43")
         if (!pyMarker.exists()) {
             val root = File(filesDir, "python")
             root.deleteRecursively()
@@ -155,7 +155,7 @@ class MainActivity : ComponentActivity() {
         // platformdirs, ...) are pre-seeded into the user site directory,
         // which survives asset refreshes. This avoids a network install on
         // first run and keeps scripts working offline.
-        val extraMarker = File(filesDir, ".python_extra_v2")
+        val extraMarker = File(filesDir, ".python_extra_v4")
         if (!extraMarker.exists()) {
             unzipAsset("python-extra.zip", File(filesDir, "python-user"))
             extraMarker.createNewFile()

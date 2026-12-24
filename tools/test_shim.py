@@ -40,6 +40,17 @@ def main():
     from PyQt6 import QtCore, QtGui, QtWidgets
 
     failures = []
+
+    # Scripts call ensure_installed("PyQt6", ">=6.4"); the dist-info version
+    # must match the shim's reported Qt/PyQt version.
+    try:
+        from importlib import metadata as _metadata
+        shim_version = tuple(int(p) for p in
+                             _metadata.version("PyQt6").split(".")[:2])
+        if shim_version < (6, 4):
+            failures.append(f"PyQt6 metadata version too old: {shim_version}")
+    except Exception as e:
+        failures.append(f"PyQt6 metadata check: {type(e).__name__}: {e}")
     ns = {}
     for mod in SUBMODULES:
         try:
@@ -188,6 +199,120 @@ def main():
     cmb.setItemText(1, "B")
     if cmb.itemText(1) != "B" or cmb._props.get("items") != ["a", "B", "c"]:
         failures.append("QComboBox.setItemText not reflected in props")
+
+    # --- PySide6 facade ----------------------------------------------------
+    # Many community scripts import PySide6 (Signal/Slot/Property spellings);
+    # the facade must re-export the same classes so probes and runtime behave
+    # identically, and report metadata that satisfies ensure_installed().
+    try:
+        import PySide6
+        from importlib import metadata as _metadata
+        from PySide6 import QtCore as PQtCore
+        from PySide6 import QtGui as PQtGui
+        from PySide6 import QtWidgets as PQtWidgets
+        import shiboken6
+
+        if PySide6.__version__ != "6.7.0":
+            failures.append(f"PySide6 version: {PySide6.__version__!r}")
+        for dist in ("PySide6", "shiboken6"):
+            ver = tuple(int(p) for p in
+                        _metadata.version(dist).split(".")[:2])
+            if ver < (6, 4):
+                failures.append(f"{dist} metadata version too old: {ver}")
+        for sub in PySide6._SUBMODULES:
+            try:
+                __import__("PySide6." + sub)
+            except Exception as e:
+                failures.append(f"import PySide6.{sub}: "
+                                f"{type(e).__name__}: {e}")
+        if (PQtCore.Signal is not QtCore.pyqtSignal
+                or PQtCore.Slot is not QtCore.pyqtSlot
+                or PQtCore.Property is not QtCore.pyqtProperty):
+            failures.append("PySide6 Signal/Slot/Property aliases mismatch")
+        if (PQtWidgets.QMessageBox is not QtWidgets.QMessageBox
+                or PQtGui.QImage is not QtGui.QImage):
+            failures.append("PySide6 facade does not re-export shim classes")
+        if shiboken6.isValid(None) or not shiboken6.isValid(object()):
+            failures.append("shiboken6.isValid wrong")
+
+        class _FacadeObject(PQtCore.QObject):
+            sig = PQtCore.Signal(int)
+
+            def __init__(self):
+                super().__init__()
+                self.got = []
+                self.sig.connect(self.got.append)
+
+            @PQtCore.Slot(int)
+            def on_sig(self, value):
+                self.got.append(value)
+
+            @PQtCore.Property(int)
+            def value(self):
+                return 1
+
+        fobj = _FacadeObject()
+        if not callable(fobj.on_sig) or fobj.value != 1:
+            failures.append("PySide6 Slot/Property decorators returned None")
+        fobj.sig.emit(7)
+        if fobj.got != [7]:
+            failures.append("PySide6 Signal connect/emit broken")
+
+        events = []
+
+        class _FacadeThread(PQtCore.QThread):
+            def run(self):
+                events.append("run")
+
+        fthread = _FacadeThread()
+        fthread.started.connect(lambda: events.append("started"))
+        fthread.finished.connect(lambda: events.append("finished"))
+        fthread.start()
+        fthread.wait(3000)
+        if events != ["started", "run", "finished"]:
+            failures.append(f"PySide6 QThread lifecycle: {events}")
+
+        if PQtWidgets.QListWidget().viewport() is None:
+            failures.append("viewport() returned None")
+
+        fmb = PQtWidgets.QMessageBox()
+        fmb.setStandardButtons(
+            PQtWidgets.QMessageBox.StandardButton.Yes
+            | PQtWidgets.QMessageBox.StandardButton.No)
+        fmb.setDefaultButton(PQtWidgets.QMessageBox.StandardButton.No)
+        custom = fmb.addButton(
+            "Custom", PQtWidgets.QMessageBox.ButtonRole.AcceptRole)
+        if (fmb.clickedButton() is not custom
+                or fmb.defaultButton() != PQtWidgets.QMessageBox.StandardButton.No
+                or fmb.exec() != int(PQtWidgets.QMessageBox.StandardButton.No)):
+            failures.append("QMessageBox buttons/exec return values broken")
+        fbox = PQtWidgets.QDialogButtonBox()
+        fbox.setStandardButtons(
+            PQtWidgets.QDialogButtonBox.StandardButton.Ok
+            | PQtWidgets.QDialogButtonBox.StandardButton.Cancel)
+        if fbox.button(PQtWidgets.QDialogButtonBox.StandardButton.Ok) is None:
+            failures.append("QDialogButtonBox bitmask buttons broken")
+
+        ev = PQtCore.QEvent(PQtCore.QEvent.Type.Timer)
+        if ev.type() != int(PQtCore.QEvent.Type.Timer):
+            failures.append("QEvent(Type) not stored")
+        ftimer = PQtCore.QTimer()
+        ftimer.setSingleShot(True)
+        if not ftimer.isSingleShot():
+            failures.append("QTimer single-shot flag not stored")
+
+        fimage = PQtGui.QImage()
+        fimage._flipH = True
+        flipped = fimage.flipped(QtCore.Qt.Orientation.Horizontal)
+        if flipped is fimage or getattr(flipped, "_flipH", False):
+            failures.append("QImage.flipped did not toggle the flip flag")
+
+        clipboard = PQtWidgets.QApplication.clipboard()
+        clipboard.setText("clip")
+        if PQtGui.QClipboard is None or clipboard.text() != "clip":
+            failures.append("QApplication.clipboard() broken")
+    except Exception as e:
+        failures.append(f"PySide6 facade: {type(e).__name__}: {e}")
 
     import json
     payload = json.dumps(win.to_json())

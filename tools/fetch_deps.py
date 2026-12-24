@@ -7,9 +7,12 @@ index:
 - Termux aarch64 ``.deb`` packages (glib/gtk3, GSL, FFTW, cfitsio, wcslib,
   cairo, libraw, libtiff, libjpeg, libpng, exiv2, curl, lcms2, X11/xcb, ...)
 - the Termux X11 packages (GTK3 and the X extensions it needs)
-- the Termux CPython 3.14 build, its extension modules and numpy
+- the Termux CPython 3.14 build, its extension modules, numpy, scipy,
+  onnxruntime, Pillow, psutil and matplotlib (with contourpy/kiwisolver/qhull)
 - OpenCV's official Android SDK 4.10.0
 - the pure-Python wheels that ship inside the APK
+- repacked manylinux wheels (astropy, pyerfa, PyYAML, astropy-healpix, lz4,
+  PyWavelets) patched for Android by ``tools/patch_manylinux.py``
 
 Stages
 ------
@@ -76,6 +79,11 @@ PYTHON_DIRS = {
     "python-numpy": "numpy",
     "python-scipy": "scipy",
     "python-onnxruntime": "onnxruntime",
+    "python-pillow": "pillow",
+    "python-psutil": "psutil",
+    "python-contourpy": "contourpy",
+    "python-kiwisolver": "kiwisolver",
+    "python-cryptography": "cryptography",
     "libc++": "libcxx",
     "libopenblas": "openblas",
 }
@@ -83,11 +91,19 @@ PYTHON_DIRS = {
 # Site-package trees extracted from Termux debs, in the order they are merged
 # into python-site.zip. These are the compiled modules that have no Android
 # wheels on PyPI; the pure-Python helpers come from PyPI below.
-TERMUX_SITE_TREES = ["numpy", "scipy", "onnxruntime"]
+TERMUX_SITE_TREES = ["numpy", "scipy", "onnxruntime", "pillow", "psutil",
+                     "matplotlib", "contourpy", "kiwisolver",
+                     "cryptography"]
 
-# Pure-Python packages required by the Python assets. numpy/scipy/onnxruntime
-# come from the Termux debs, the rest from PyPI. skywrapped is the support
-# package of the SkyWrapped script; it is a plain py3-none-any wheel.
+# aarch64 manylinux wheels repacked for Android by tools/patch_manylinux.py
+# (astropy, pyerfa, PyYAML, ...). Downloaded from deps/wheels-manylinux.txt.
+MANYLINUX_SITE = os.path.join(DEPS, "python", "site-manylinux")
+MANYLINUX_WHEELS = os.path.join(LISTS, "wheels-manylinux.txt")
+
+# Pure-Python packages required by the Python assets. numpy, scipy,
+# onnxruntime, Pillow, psutil and matplotlib come from the Termux debs; the
+# rest come from PyPI. skywrapped is the support package of the SkyWrapped
+# script; it is a plain py3-none-any wheel.
 SITE_PACKAGES = ["requests", "urllib3", "idna", "certifi", "packaging",
                  "charset_normalizer", "skywrapped"]
 
@@ -354,6 +370,31 @@ def stage_termux():
                TERMUX_BASE, os.path.join(DEPS, "termux"), "termux")
     # The prefix is the union of lib/, include/ and share/ from every package.
     _collect_prefix(os.path.join(DEPS, "termux"))
+    _pin_openssl3_links()
+
+
+def _pin_openssl3_links():
+    """Point unversioned libssl/libcrypto at OpenSSL 3 for engine/libcurl.
+
+    Termux's ``openssl`` package is OpenSSL 4 (libssl.so.4/libcrypto.so.4),
+    which the Python 3.14 build needs, while libcurl/libssh2 in the prefix
+    were linked against OpenSSL 3 and request OPENSSL_3.* symbol versions.
+    Both packages are unpacked side by side, so choose OpenSSL 3 for the
+    unversioned names; tools/patch_sonames.py ships OpenSSL 4 as
+    libssl4.so/libcrypto4.so for the Python extension modules.
+    """
+    lib = os.path.join(PREFIX, "lib")
+    for name, target in (("libssl.so", "libssl.so.3"),
+                         ("libcrypto.so", "libcrypto.so.3")):
+        src = os.path.join(lib, target)
+        if not os.path.isfile(src):
+            raise SystemExit(f"{target} is missing; add openssl3 to "
+                             "deps/packages-termux.txt")
+        dst = os.path.join(lib, name)
+        if os.path.lexists(dst):
+            os.remove(dst)
+        _make_symlink(dst, target)
+    _resolve_links(" (OpenSSL 3)")
 
 
 def stage_x11():
@@ -424,15 +465,17 @@ def stage_python():
             fh.write(str(size))
         print(f"    unpacked {pkg} -> {os.path.basename(dest)}")
     stage_site()
+    stage_manylinux_site()
 
 
 def stage_site():
     """Assemble deps/python/site-fixed: the pure-Python helpers from PyPI.
 
-    numpy, scipy and onnxruntime are compiled, so they are taken straight from
-    their Termux packages (TERMUX_SITE_TREES) when ``assemble_site`` builds
-    ``python-site.zip``. This directory only holds the wheels that ``sirilpy``
-    and the community scripts import before they can talk to the app.
+    numpy, scipy, onnxruntime, Pillow, psutil and matplotlib are compiled, so
+    they are taken straight from their Termux packages (TERMUX_SITE_TREES)
+    when ``assemble_site`` builds ``python-site.zip``. This directory only
+    holds the wheels that ``sirilpy`` and the community scripts import before
+    they can talk to the app.
     """
     site = os.path.join(DEPS, "python", "site-fixed")
     os.makedirs(site, exist_ok=True)
@@ -452,6 +495,91 @@ def stage_site():
         print(f"    {os.path.basename(wheel)}")
     print(f"site: {unpacked} files from {len(wheels)} wheels -> "
           "deps/python/site-fixed")
+
+
+def _extract_pure_yaml(archive, site):
+    """Unpack PyYAML's pure-Python tree (lib/yaml) from its sdist.
+
+    PyPI has no py3-none-any wheel for PyYAML: every published wheel contains
+    the compiled ``_yaml`` extension. Astropy only needs the pure-Python API,
+    so the sdist's ``lib/yaml`` modules are enough.
+    """
+    with tarfile.open(archive, "r:gz") as tf:
+        members = tf.getmembers()
+        top = members[0].name.split("/", 1)[0]
+        for member in members:
+            parts = member.name.split("/")
+            if len(parts) < 4 or parts[0] != top or parts[1] != "lib" \
+                    or parts[2] != "yaml" or not member.isfile():
+                continue
+            target = os.path.join(site, "yaml", *parts[3:])
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            source = tf.extractfile(member)
+            with source, open(target, "wb") as out:
+                shutil.copyfileobj(source, out, 1 << 20)
+        pkg_info = next((m for m in members if m.name.endswith("/PKG-INFO")),
+                        None)
+        version = "6.0.5"
+        if pkg_info is not None:
+            with tf.extractfile(pkg_info) as fh:
+                metadata = fh.read()
+            match = re.search(rb"^Version:\s*(\S+)", metadata, re.M)
+            if match:
+                version = match.group(1).decode()
+            info_dir = os.path.join(site, f"pyyaml-{version}.dist-info")
+            os.makedirs(info_dir, exist_ok=True)
+            with open(os.path.join(info_dir, "METADATA"), "wb") as fh:
+                fh.write(metadata)
+            with open(os.path.join(info_dir, "WHEEL"), "w") as fh:
+                fh.write("Wheel-Version: 1.0\nGenerator: siril-android\n"
+                         "Root-Is-Purelib: true\nTag: py3-none-any\n")
+
+
+def stage_manylinux_site():
+    """Download and unpack the Android-repacked manylinux wheels.
+
+    The objects stay glibc-linked here; ``assemble_site`` runs
+    tools/patch_manylinux.py over the tree before it enters python-site.zip.
+    """
+    entries = []
+    for line in _read_list(MANYLINUX_WHEELS):
+        parts = line.split()
+        if len(parts) != 2:
+            raise SystemExit(f"bad line in {MANYLINUX_WHEELS}: {line}")
+        entries.append(tuple(parts))
+    print(f"manylinux: {len(entries)} wheels -> deps/python/site-manylinux")
+    marker = "\n".join(sha for _, sha in entries)
+    stamp = os.path.join(MANYLINUX_SITE, ".unpacked")
+    if os.path.exists(stamp):
+        with open(stamp, encoding="utf-8") as fh:
+            if fh.read() == marker:
+                print("  = already unpacked")
+                return
+    if os.path.isdir(MANYLINUX_SITE):
+        shutil.rmtree(MANYLINUX_SITE)
+    os.makedirs(MANYLINUX_SITE)
+
+    for url, sha in entries:
+        name = os.path.basename(url)
+        archive = _download(url, _cache_path(name), sha)
+        if name.endswith(".whl"):
+            with zipfile.ZipFile(archive) as zf:
+                for info in zf.infolist():
+                    if info.filename.endswith("/") \
+                            or "__pycache__" in info.filename:
+                        continue
+                    target = os.path.join(
+                        MANYLINUX_SITE, *info.filename.split("/"))
+                    os.makedirs(os.path.dirname(target), exist_ok=True)
+                    with zf.open(info) as src, open(target, "wb") as out:
+                        shutil.copyfileobj(src, out, 1 << 20)
+        elif name.endswith((".tar.gz", ".tgz")):
+            _extract_pure_yaml(archive, MANYLINUX_SITE)
+        else:
+            raise SystemExit(f"unsupported manylinux archive: {name}")
+        print(f"    {name}")
+    with open(stamp, "w", encoding="utf-8") as fh:
+        fh.write(marker)
 
 
 def _pip_download(packages, universal=False, dest=None):
@@ -515,13 +643,27 @@ def stage_wheels():
     """Download the pure-Python wheels the APK ships (deps/pure-wheels)."""
     dest = os.path.join(LISTS, "pure-wheels")
     os.makedirs(dest, exist_ok=True)
+    def dist(name):
+        if name.endswith(".whl"):
+            name = name.split("-", 1)[0]
+        return re.sub(r"[-_.]+", "-", name).lower()
+
     packages = {}
     for name in sorted(os.listdir(dest)):
         if name.endswith(".whl"):
-            packages[name.split("-")[0].lower().replace("_", "-")] = name
+            packages[dist(name)] = name
     wanted = ["pytz", "tifffile", "platformdirs", "appdirs", "tzlocal",
-              "send2trash", "exifread", "largestinteriorrectangle", "imageio"]
-    missing = [w for w in wanted if w.replace("_", "-") not in packages]
+              "send2trash", "exifread", "largestinteriorrectangle", "imageio",
+              "fonttools", "cycler", "pyparsing", "python-dateutil", "six",
+              "astroquery", "pyvo", "keyring", "beautifulsoup4", "soupsieve",
+              "html5lib", "webencodings", "jaraco.classes",
+              "jaraco.functools", "jaraco.context", "more-itertools",
+              "typing-extensions", "asdf", "asdf-standard", "asdf-astropy",
+              "asdf-coordinates-schemas", "asdf-transform-schemas",
+              "asdf-wcs-schemas", "gwcs", "jmespath", "semantic-version",
+              "attrs", "watchdog", "qt-themes", "qtpy", "astrot3k-common",
+              "smbprotocol", "pyspnego", "pycparser"]
+    missing = [w for w in wanted if dist(w) not in packages]
     if not missing:
         print(f"wheels: all {len(wanted)} present in deps/pure-wheels")
         return
@@ -616,18 +758,30 @@ def _site_roots():
     """Trees merged into python-site.zip, in merge order.
 
     The Termux packages come first so their copies win over anything left in
-    site-fixed from an older tree.
+    site-fixed from an older tree, then the repacked manylinux wheels.
     """
     roots = [_site_tree(name) for name in TERMUX_SITE_TREES]
+    roots.append(MANYLINUX_SITE)
     roots.append(os.path.join(DEPS, "python", "site-fixed"))
     return [r for r in roots if os.path.isdir(r)]
 
 
 def assemble_site():
+    if os.path.isdir(MANYLINUX_SITE):
+        from patch_manylinux import patch_tree
+        patched, versions = patch_tree(MANYLINUX_SITE)
+        if patched:
+            print(f"  manylinux: patched {patched} shared objects "
+                  f"({versions} glibc version entries cleared)")
     seen = set()
     entries = []
     for root in _site_roots():
-        for path in _walk_files(root, SITE_SKIP_DIRS,
+        # astropy imports ``astropy.tests.runner`` from its __init__, so the
+        # repacked wheels must keep their tests directories. Termux's numpy and
+        # scipy test suites are huge and never imported at runtime.
+        skip_dirs = ({"__pycache__"} if root == MANYLINUX_SITE
+                     else SITE_SKIP_DIRS)
+        for path in _walk_files(root, skip_dirs,
                                 suffix_skip=SITE_SUFFIX_SKIP):
             rel = os.path.relpath(path, root).replace(os.sep, "/")
             if rel in seen:
@@ -671,8 +825,8 @@ def _site_so_files():
     link to the Termux prefix, which does not exist on the device (the module
     itself is monolithic, so nothing needs that link).
     """
-    for name in TERMUX_SITE_TREES:
-        root = _site_tree(name)
+    for name in TERMUX_SITE_TREES + [None]:
+        root = MANYLINUX_SITE if name is None else _site_tree(name)
         if not os.path.isdir(root):
             continue
         for dirpath, _, names in os.walk(root):
@@ -717,6 +871,16 @@ def _elf_needed(path):
 SYSTEM_LIBS = {"libc.so", "libm.so", "libdl.so", "liblog.so", "libandroid.so",
                "libmediandk.so", "libGLESv2.so", "libEGL.so",
                "libjnigraphics.so", "libstdc++.so"}
+
+# Termux's Python 3.14 links OpenSSL 4 (libssl.so.4 / libcrypto.so.4), while
+# the engine and libcurl link OpenSSL 3 (libssl.so / libcrypto.so). Android's
+# linker enforces ELF symbol versions (OPENSSL_3.0.0 vs OPENSSL_4.0.0), so the
+# two generations cannot share one filename. Ship OpenSSL 4 under these names
+# and let tools/patch_sonames.py point _ssl/_hashlib at them.
+PYTHON_RENAMED_LIBS = {
+    "libssl.so.4": "libssl4.so",
+    "libcrypto.so.4": "libcrypto4.so",
+}
 
 # Stdlib extensions that cannot load on Android: Termux's ncurses ships no
 # libpanelw, so curses.panel stays an ImportError instead of failing the whole
@@ -771,10 +935,16 @@ def _bundle_python_libs(modules):
         name, parent = queue.pop(0)
         if name in SYSTEM_LIBS or name in seen:
             continue
+        if name == "libpy.so":
+            # glibc compatibility shim, compiled straight into jniLibs by
+            # build_glibc_compat() for the repacked manylinux wheels.
+            continue
         seen.add(name)
         src = index.get(name)
         target = name
-        if ".so." in name:
+        if name in PYTHON_RENAMED_LIBS:
+            target = PYTHON_RENAMED_LIBS[name]
+        elif ".so." in name:
             # tools/patch_sonames.py rewrites versioned requests to the
             # unversioned library, which is the name that ends up in jniLibs
             # (Android only packages files whose name ends in ".so").
@@ -801,15 +971,7 @@ def _bundle_python_libs(modules):
     return copied
 
 
-def build_python_launcher():
-    """Compile the interpreter Siril spawns for `pyscript`.
-
-    Siril starts Python as a child process and Android only extracts `lib*.so`
-    from the APK (app data is mounted noexec), so the launcher is an executable
-    ELF that happens to be named `libpythonlauncher.so` (jni_bridge.cpp points
-    SIRIL_PYTHON_EXE at it). It dlopens libpython3.14.so at run time, which is
-    why it needs no NDK python headers.
-    """
+def _ndk_clang():
     ndk_root = _ndk_root()
     if not ndk_root:
         raise SystemExit("NDK not found; set ANDROID_NDK_HOME or "
@@ -820,6 +982,19 @@ def build_python_launcher():
                          "bin", "clang.exe" if os.name == "nt" else "clang")
     if not os.path.isfile(clang):
         raise SystemExit(f"the NDK at {ndk_root} has no clang for {host}")
+    return clang
+
+
+def build_python_launcher():
+    """Compile the interpreter Siril spawns for `pyscript`.
+
+    Siril starts Python as a child process and Android only extracts `lib*.so`
+    from the APK (app data is mounted noexec), so the launcher is an executable
+    ELF that happens to be named `libpythonlauncher.so` (jni_bridge.cpp points
+    SIRIL_PYTHON_EXE at it). It dlopens libpython3.14.so at run time, which is
+    why it needs no NDK python headers.
+    """
+    clang = _ndk_clang()
     source = os.path.join(ROOT, "android", "app", "src", "main", "cpp",
                           "python_launcher.c")
     target = os.path.join(JNI, "libpythonlauncher.so")
@@ -829,6 +1004,25 @@ def build_python_launcher():
         raise SystemExit("failed to build the Python launcher")
     print(f"  jniLibs: libpythonlauncher.so "
           f"({os.path.getsize(target)} bytes)")
+
+
+def build_glibc_compat():
+    """Compile libpy.so, the glibc shim used by the manylinux wheels.
+
+    Repacked wheels list libpy.so in DT_NEEDED (see tools/patch_manylinux.py),
+    so the symbols resolve even though bionic does not expose a dlopen'd
+    library's globals to later extension modules.
+    """
+    clang = _ndk_clang()
+    source = os.path.join(ROOT, "android", "app", "src", "main", "cpp",
+                          "glibc_compat.c")
+    target = os.path.join(JNI, "libpy.so")
+    result = subprocess.run(
+        [clang, "--target=aarch64-linux-android29", "-O2", "-fPIC", "-shared",
+         "-Wl,-soname,libpy.so", "-o", target, source])
+    if result.returncode != 0:
+        raise SystemExit("failed to build the glibc compatibility library")
+    print(f"  jniLibs: libpy.so ({os.path.getsize(target)} bytes)")
 
 
 def assemble_jnilibs():
@@ -846,6 +1040,7 @@ def assemble_jnilibs():
     os.makedirs(JNI, exist_ok=True)
     shutil.copy2(python_so, os.path.join(JNI, "libpython3.14.so"))
     build_python_launcher()
+    build_glibc_compat()
 
     sources = []
     dynload = os.path.join(_py_tree_root("py"), "lib-dynload")
@@ -1052,7 +1247,25 @@ REQUIRED = [
     "python/scipy/data/data/com.termux/files/usr/lib/python3.14/site-packages/scipy",
     "python/onnxruntime/data/data/com.termux/files/usr/lib/python3.14/"
     "site-packages/onnxruntime",
+    "python/pillow/data/data/com.termux/files/usr/lib/python3.14/"
+    "site-packages/PIL",
+    "python/psutil/data/data/com.termux/files/usr/lib/python3.14/"
+    "site-packages/psutil",
+    "python/matplotlib/data/data/com.termux/files/usr/lib/python3.14/"
+    "site-packages/matplotlib",
+    "python/contourpy/data/data/com.termux/files/usr/lib/python3.14/"
+    "site-packages/contourpy",
+    "python/kiwisolver/data/data/com.termux/files/usr/lib/python3.14/"
+    "site-packages/kiwisolver",
+    "arm64-v8a/lib/libqhull_r.so",
     "python/site-fixed/requests",
+    "python/site-manylinux/astropy",
+    "python/site-manylinux/erfa",
+    "python/site-manylinux/astropy_iers_data",
+    "python/site-manylinux/astropy_healpix",
+    "python/site-manylinux/lz4",
+    "python/site-manylinux/pywt",
+    "python/site-manylinux/yaml",
     "pure-wheels/tifffile-2026.3.3-py3-none-any.whl",
 ]
 
@@ -1082,6 +1295,7 @@ STAGES = {
     "termux": stage_termux,
     "x11": stage_x11,
     "python": stage_python,
+    "manylinux": stage_manylinux_site,
     "opencv": stage_opencv,
     "wheels": stage_wheels,
     "pipwheel": stage_pipwheel,
@@ -1127,6 +1341,9 @@ def main():
         print("python packages:")
         for pkg in _read_list(os.path.join(LISTS, "packages-python.txt")):
             print("  ", pkg)
+        print("manylinux wheels:")
+        for line in _read_list(MANYLINUX_WHEELS):
+            print("  ", line.split()[0].rsplit("/", 1)[-1])
         print("opencv:", OPENCV_URL)
         return 0
 

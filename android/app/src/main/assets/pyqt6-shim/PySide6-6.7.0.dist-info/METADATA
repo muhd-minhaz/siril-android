@@ -1,0 +1,4 @@
+Metadata-Version: 2.1
+Name: PySide6
+Version: 6.7.0
+Summary: PySide6 compatibility facade for the Siril Android Qt shim
